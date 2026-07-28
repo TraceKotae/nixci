@@ -35,7 +35,10 @@
     ephemeral = true; # one job per registration: deregister + wipe state + re-register after EVERY job
     replace = true; # a crash mid-job leaves a stale same-name registration; never let it block the next one
     extraLabels = [ "nixci" ]; # the label manamesh workflows target via runs-on
-    extraPackages = [ pkgs.docker ]; # docker CLI on the job PATH (renovate action, kestra validate)
+    extraPackages = [
+      pkgs.docker # docker CLI on the job PATH (renovate action, kestra validate)
+      pkgs.unzip # setup-opentofu's tool-cache extraction (the tofu-check gate job)
+    ];
     serviceOverrides = {
       # msa2 lessons carried over verbatim: restart on ANY exit (a crashed listener
       # strands the whole queue behind the single runner), and 5s — not the module's
