@@ -16,6 +16,11 @@ let
     name = "nixci-self-update";
     runtimeInputs = [ pkgs.git pkgs.openssh pkgs.jq pkgs.nixos-rebuild pkgs.nix ];
     text = ''
+      # nixos-version is a system-profile script, not a package binary — and
+      # writeShellApplication sandboxes PATH to runtimeInputs (caught live on the
+      # first boot's run, 2026-07-28: status=127). The system profile appended
+      # LAST so the pinned inputs always win.
+      export PATH="$PATH:/run/current-system/sw/bin"
       export GIT_SSH_COMMAND="ssh -i ${config.sops.secrets.nixci-deploy-key.path} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
       if [ ! -d ${repoDir}/.git ]; then
         install -d -m 700 "$(dirname ${repoDir})"
