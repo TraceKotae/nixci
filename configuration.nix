@@ -76,6 +76,13 @@
   # dedicated, stateless machine that is its own trust domain. This is exactly the
   # posture msa2 could never take, and the reason nixci exists.
   virtualisation.docker.enable = true;
+  # Containers can't use the host's resolv.conf here: netbird rewrites it to the
+  # client's stub resolver on the box's OWN mesh IP (wt0-bound), which is unreachable
+  # from the docker bridge — renovate's maiden run died on "Could not resolve host"
+  # (surfaced as an init "Authentication failure", 2026-07-28). CI containers only
+  # ever need PUBLIC names (github, ghcr, docker.io), so pin the daemon to public
+  # resolvers and bypass the host stub entirely.
+  virtualisation.docker.daemon.settings.dns = [ "1.1.1.1" "9.9.9.9" ];
 
   # --- Housekeeping ---------------------------------------------------------
   zramSwap.enable = true; # no disk swap; nix eval peaks ride zram (16 GB RAM)
