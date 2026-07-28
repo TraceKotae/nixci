@@ -1,0 +1,51 @@
+{
+  description = "NixOS configuration for nixci — the manamesh estate's dedicated CI host (Beelink Mini S, Intel N100)";
+
+  inputs = {
+    # NixOS 26.05 "Yarara" (current stable as of 2026-06). Keep system.stateVersion in
+    # configuration.nix in sync when bumping the release.
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+
+    disko.url = "github:nix-community/disko";
+    disko.inputs.nixpkgs.follows = "nixpkgs";
+
+    sops-nix.url = "github:Mic92/sops-nix";
+    sops-nix.inputs.nixpkgs.follows = "nixpkgs";
+  };
+
+  outputs = { self, nixpkgs, disko, sops-nix, ... }: {
+    nixosConfigurations.nixci = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        # Disk layout — also generates fileSystems.* from disko.nix.
+        disko.nixosModules.disko
+        ./disko.nix
+
+        # Hand-authored from a live audit of the booted 26.05 installer (2026-07-28).
+        ./hardware-configuration.nix
+
+        # Secrets: sops-encrypted in-repo (secrets/nixci.yaml), decrypted at activation
+        # by the host's own age identity — the manamesh ADR-0009 model, not nixsurfer's
+        # extra-files model, because day-2 here is UNATTENDED (see modules/self-update.nix):
+        # a rotated secret must arrive as a commit, not as a hand-staged file.
+        sops-nix.nixosModules.sops
+
+        # System: boot, LAN-only networking, SSH, mesh agent, docker, hardening.
+        ./configuration.nix
+
+        # The reason this box exists: the manamesh GitHub Actions runner (ADR-0057).
+        ./modules/ci-runner.nix
+
+        # Unattended GitOps self-update (headless replacement for nixsurfer's login engine).
+        ./modules/self-update.nix
+
+        # Stamp the running config's git revision so self-update's cheap check can compare
+        # `git rev-parse HEAD` against `nixos-version --json .configurationRevision`.
+        ({ self, ... }: {
+          system.configurationRevision = self.rev or self.dirtyRev or "dirty";
+        })
+      ];
+      specialArgs = { inherit self; };
+    };
+  };
+}

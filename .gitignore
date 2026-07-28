@@ -1,0 +1,13 @@
+# NOTE: this checkout lives in a Nextcloud-synced tree, so .gitignore is NOT a
+# secret boundary (manamesh ADR-0009 lesson). Secret PLAINTEXT never touches this
+# directory at all — install-time staging (host key) and sops source material live
+# in the session scratchpad only. These patterns are belt-and-suspenders.
+# secrets/ is deliberately NOT ignored: it holds sops CIPHERTEXT, committed like
+# manamesh's — that is how rotation reaches the box (self-update pulls main).
+extra-files/
+*.key
+
+# Nix build artifacts
+result
+result-*
+.direnv/
