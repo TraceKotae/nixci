@@ -38,6 +38,7 @@
     extraPackages = [
       pkgs.docker # docker CLI on the job PATH (renovate action, kestra validate)
       pkgs.unzip # setup-opentofu's tool-cache extraction (the tofu-check gate job)
+      pkgs.nodejs # setup-opentofu installs `tofu` as a node SHIM invoked by run-steps (maiden-run 127: `env: 'node': No such file or directory`)
     ];
     serviceOverrides = {
       # msa2 lessons carried over verbatim: restart on ANY exit (a crashed listener
