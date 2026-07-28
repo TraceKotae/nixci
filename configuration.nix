@@ -8,13 +8,12 @@
   boot.loader.systemd-boot.configurationLimit = 10;
   boot.loader.efi.canTouchEfiVariables = true;
 
-  # --- Networking: LAN only ------------------------------------------------
+  # --- Networking: LAN primary, Wi-Fi failover ------------------------------
   networking.hostName = "nixci";
-  # DHCP on enp1s0 (Realtek GbE). Wi-Fi is deliberately OFF (Daniel, 2026-07-28):
-  # the box runs on Ethernet; nothing configures the CNVi card, so wlo1 stays dark.
-  # (The installer stick's baked wifi profile is install-tooling only, and didn't
-  # even fire on this box — LAN was used for the install too.)
-  networking.useDHCP = true;
+  # NetworkManager owns enp1s0 (DHCP) and the CNVi Wi-Fi; the failover machinery
+  # (radio off while LAN carrier is up, on when it drops) lives in
+  # modules/lan-wifi-failover.nix. NM does the DHCP, so the global flag goes off.
+  networking.useDHCP = false;
 
   # CI host: think in UTC (GitHub crons, train windows, estate logs — and the
   # journalctl-is-host-local estate lesson).

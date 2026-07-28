@@ -36,6 +36,12 @@
         # The reason this box exists: the manamesh GitHub Actions runner (ADR-0057).
         ./modules/ci-runner.nix
 
+        # LAN-primary networking with event-driven Wi-Fi failover (SpareWiFi).
+        ./modules/lan-wifi-failover.nix
+
+        # Accept the estate's break-glass kill switch (manamesh ADR-0026).
+        ./modules/reaper-target.nix
+
         # Unattended GitOps self-update (headless replacement for nixsurfer's login engine).
         ./modules/self-update.nix
 
