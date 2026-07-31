@@ -1,17 +1,23 @@
 # Self-hosted Renovate for THIS repo — the producer for the unattended self-update
 # engine (modules/self-update.nix), mirroring nixsurfer's shape: weekly flake.lock
-# bump Friday evening, self-merged once flake-check is green, daily safety-net run.
+# bump Friday MORNING, self-merged once flake-check is green, daily safety-net run.
 # A GitHub App token (not GITHUB_TOKEN) so Renovate's PRs actually trigger the gate.
 # Stays on ubuntu-latest with the gate (see flake-check.yml header): trivial
 # minutes, and the un-wedge property depends on it.
+# Friday MORNING since 2026-07-31 (was evening; the nixsurfer cadence, kept in lockstep):
+# the estate cache (manamesh ADR-0060) pre-builds every merged tip on msa2, making
+# ~10:22–11:05 Berlin the estate's ONE predictable weekly build slot; the self-update
+# timer is phase-locked behind the builder tick (self-update.nix), so the switch
+# virtually always substitutes. Cron is UTC (Berlin −1h in winter; renovate.json's
+# "after 7am and before 1pm on friday" window covers both).
 name: renovate
 
 on:
   workflow_dispatch: {}
   schedule:
-    - cron: "17 17 * * 5" # Fri ~19:17 Berlin — open the weekly flake.lock bump
-    - cron: "17 19 * * 5" # Fri ~21:17 Berlin — merge it once flake-check is green
-    - cron: "17 9 * * *"  # daily ~11:17 Berlin — safety-net merge / action-pin housekeeping
+    - cron: "17 6 * * 5" # Fri ~08:17 Berlin (07:17 winter) — open the weekly flake.lock bump
+    - cron: "17 8 * * 5" # Fri ~10:17 Berlin — merge it once flake-check is green
+    - cron: "17 9 * * *" # daily ~11:17 Berlin — safety-net merge / action-pin housekeeping
 
 permissions:
   contents: read

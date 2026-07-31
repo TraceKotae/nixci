@@ -57,9 +57,16 @@ in
   systemd.timers.nixci-self-update = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      OnBootSec = "2min";
-      OnUnitActiveSec = "10min";
-      RandomizedDelaySec = "1min";
+      OnBootSec = "2min"; # fast first converge after a (re)boot
+      # Phase-locked behind the estate cache builder (manamesh ADR-0060): msa2's
+      # nixcache-build ticks at :07/15 UTC and pre-builds this repo's merged tip in
+      # ~1 min, so checking at :14/15 means a new rev is virtually always already
+      # served from the cache — the "wait for msa2" guarantee by pure timing, with
+      # ZERO coupling (cache cold or down ⇒ plain local build, exactly as before).
+      # Replaces the free-phase OnUnitActiveSec=10min + RandomizedDelaySec, which
+      # raced the builder by design on merge Fridays. Effective cadence stays ~15 min.
+      OnCalendar = "*:14/15 UTC";
+      Persistent = true;
     };
   };
 }
