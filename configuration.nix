@@ -87,6 +87,25 @@
   zramSwap.enable = true; # no disk swap; nix eval peaks ride zram (16 GB RAM)
 
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
+
+  # Estate nix cache (manamesh ADR-0060; the 2nd proving lane, 2026-07-31 — nixsurfer is
+  # the consented lane, this box is the UNATTENDED one): msa2 pre-builds this repo's
+  # main-tip toplevel within ~15 min of every push and serves its store SIGNED on the
+  # mesh, so the self-update's `nixos-rebuild switch` — and every host-level nix build
+  # the CI runner does — substitutes from msa2's warm store first (priority 30 beats
+  # cache.nixos.org's 40; closes the ADR-0057 "substitution-bound N100" gap for paths
+  # msa2 holds). NEVER a dependency: cache/mesh down = fast fall-through to the old
+  # behavior (connect-timeout/fallback below). The name resolves via netbird's
+  # rewritten resolv.conf on the HOST only — docker CI containers pin public DNS
+  # (daemon.settings.dns above) and simply never see the cache, by design.
+  # Track cache-vs-local per update: journalctl -u nixci-self-update, `copying path …
+  # from 'http://nixcache…'` vs `building …drv` (manamesh docs/runbook-nixcache.md).
+  nix.settings.extra-substituters = [ "http://nixcache.manamesh.org:5000" ];
+  nix.settings.extra-trusted-public-keys = [ "nixcache.manamesh.org-1:vLemMlmb/7Bq7oP6Tzwih/gS1xc2yPQwPWNheh8Qfp4=" ];
+  nix.settings.connect-timeout = 5;
+  nix.settings.fallback = true;
+  nix.settings.narinfo-cache-negative-ttl = 60;
+
   # CI churn writes into the store and GC is the only thing that ever shrinks it
   # (msa2 ci-runner idiom). 30d keeps a month of rollback generations.
   nix.gc = {
