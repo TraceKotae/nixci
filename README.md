@@ -22,14 +22,17 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `hardware-configuration.nix` | Hand-authored from a live audit (Alder Lake-N AHCI, r8169 GbE, UEFI). |
 | `disko.nix` | Wipes the SATA SSD: 1 GiB ESP + ext4 root. Stateless box — nothing to back up. |
 | `modules/ci-runner.nix` | The manamesh runners: three slots, shared label `nixci`, docker-capable. |
-| `modules/self-update.nix` | q10min: pull `main` (read-only deploy key) + `nixos-rebuild switch` on new rev. |
+| `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` (read-only deploy key) + `nixos-rebuild switch` on new rev. |
 | `secrets/nixci.yaml` | sops ciphertext: runner PAT, NetBird setup key, deploy key. |
 | `keys/nixmain.pub` | NixMain's SSH key, trusted for admin/recovery. |
 
 ## How updates work (day-2)
 
-There is no attended step. `nixci-self-update.timer` pulls this repo every 10 min
-and switches when `main` moves. **Package updates**: weekly Renovate bumps
+There is no attended step. `nixci-self-update.timer` pulls this repo every 15 min —
+at :14/:29/:44/:59 UTC, phase-locked *behind* msa2's estate-cache builder (:07/15,
+manamesh ADR-0060), so a new rev is virtually always already served warm from the
+cache — and switches when `main` moves. (Plus `OnBootSec=2min`, to converge fast
+after a reboot.) **Package updates**: weekly Renovate bumps
 `flake.lock` Friday evening and automerges once the **cloud** `flake check` gate is
 green — the gate stays on `ubuntu-latest` on purpose (a broken nixci must not gate
 its own fix; cost ≈ 30 min/month). A switch may interrupt in-flight CI jobs — up to
