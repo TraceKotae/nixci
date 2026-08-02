@@ -8,22 +8,28 @@
 # is down and a merge must gate NOW — also the un-wedge path, since nixci's own
 # config repo deliberately gates on cloud, see .github/workflows/flake-check.yml).
 #
-# THREE runner attrs ⇒ up to three CI jobs in flight, AMENDING the original
-# strictly-serial call (Daniel, 2026-08-01). The serial lane was never CPU- or
-# RAM-bound — it was latency-bound on its own queue. Measured on this box across
-# 6.1 h of uptime / 159 jobs, plus a live job sampled at 1 s:
+# FOUR runner attrs ⇒ up to four CI jobs in flight, widening the 3-slot call of
+# 2026-08-01 (which itself amended ADR-0057's strictly-serial one). Four is not a
+# round number: flake-check fans out EXACTLY four wide — check + tofu-check +
+# sops-guard + gatus-config submit together, then advance-deploy needs all four —
+# so at three slots every single gate run strands one job for a full job-length.
+# Re-measured 2026-08-02 over the 3-slot era (964 jobs / 22.2 h of GitHub records):
 #
-#   utilisation of uptime     14.5 %      CPU pressure (PSI) since boot   0.23 %
-#   median job                  18 s      median QUEUE wait                103 s
+#   slot utilisation           8.1 %      CPU pressure (PSI) since boot   0.23 %
+#   wall clock fully idle       85 %      memory pressure / OOM kills     0 / 0
+#   median job                  18 s      median QUEUE wait                 76 s
+#   all three slots busy       2.3 %      p90 QUEUE wait                   209 s
 #   peak `nix flake check`    1.93 GiB    peak load1 during a job    0.47 of 4 cores
-#   per-job re-registration   ~14.5 s  =  42 % of ALL serial pipeline time
 #
-# So jobs waited ~6x longer than they ran while the box sat idle. `nix flake check`
-# is eval-dominated — single-threaded, and substitution-bound via ADR-0060's cache
-# rather than compute-bound — so one job costs ~1 core and ~2 GiB. Three fit inside
-# 4 cores / 15 GiB with room to spare: 3 x 1.93 + 0.85 baseline = 6.6 GiB (44 %).
-# Simulated against real arrival times, 3 runners take p90 queue wait 289 s -> 42 s
-# and drain the worst observed burst (36 jobs) in 1.8 min instead of 8.1.
+# Jobs still wait ~4x longer than they run while the box idles 85 % of the time:
+# 26.3 h of accumulated queue wait against 5.4 h of actual job time, 95 % of it
+# contention rather than the nightly reaper window. This was never a CPU or RAM
+# ceiling — `nix flake check` is eval-dominated and substitution-bound via ADR-0060's
+# cache, so one job costs ~1 core and ~2 GiB. Four fit: 4 x 1.93 + 0.85 baseline =
+# 8.6 GiB of 15 GiB (57 %), ~2 of 4 cores at the measured per-job load.
+# Replaying the real arrivals through a c-slot queue: p50 queue wait 48.5 s -> 24.5 s,
+# p90 175 s -> 112 s, total 18.9 h -> 10.9 h (-42 %). FIVE would buy only the burst
+# tail (p90 78 s) and match no fan-out — four is where the shape stops paying.
 #
 # Scaling out also HIDES the ephemeral re-registration tax instead of paying it
 # serially — one runner re-registers while another works — which is why this beats
@@ -38,6 +44,17 @@
 # 2026-08-01). If back-pressure is ever wanted, MemoryHigh (a throttle that never
 # invokes the OOM killer) is the knob, not MemoryMax.
 #
+# Nix build parallelism stays UNCAPPED for the same reason (`cores = 0`,
+# `max-jobs = auto`). `cores` bounds threads WITHIN one derivation, `max-jobs` bounds
+# concurrent derivations — so pinning a job to one core needs BOTH set to 1, and that
+# taxes the common case (a job alone with the whole box, 85 % of wall clock) to bound
+# a rare one. What actually builds here is host-closure glue — system-units, activate
+# and friends, ~700-1200 trivial derivations a day that no cache can hold — and
+# nix-daemon burned 72 s of CPU across 65 min of uptime: this lane is substitution-
+# bound, not compute-bound. CPU oversubscription time-slices rather than fails. PSI is
+# the witness if that stops being true, and `max-jobs` — which bounds concurrent build
+# MEMORY, the scarce thing — is the knob then, not `cores` (Daniel, 2026-08-02).
+#
 # Trust posture vs msa2's runner: same ephemeral + DynamicUser sandbox, same
 # masked-PAT handling (the module's root ExecStartPre copies the token, then
 # InaccessiblePaths hides both copies from the job) — but WITH docker (see
@@ -48,11 +65,11 @@
 # dynamic and unprivileged) — and no estate secret exists on this box at all.
 let
   # The ATTR name is what each runner registers under (`--name nixci` / `nixci2` /
-  # `nixci3`) AND what keys its StateDirectory + RuntimeDirectory. These MUST stay
-  # distinct: `replace = true` means same-named registrations evict each other, so
-  # three runners sharing one name would fight over a single GitHub registration
-  # instead of serving three job slots.
-  runnerNames = [ "nixci" "nixci2" "nixci3" ];
+  # `nixci3` / `nixci4`) AND what keys its StateDirectory + RuntimeDirectory. These
+  # MUST stay distinct: `replace = true` means same-named registrations evict each
+  # other, so runners sharing one name would fight over a single GitHub registration
+  # instead of serving separate job slots.
+  runnerNames = [ "nixci" "nixci2" "nixci3" "nixci4" ];
 
   # One definition, three instances — identical by construction, so a slot can never
   # drift into being subtly different from its siblings.
@@ -88,7 +105,7 @@ in
   # its CI ever moves here), used ONLY to mint per-job registration tokens: an
   # ephemeral runner re-registers after every job and raw registration tokens
   # expire hourly. Rotation = edit sops + merge; self-update delivers it. One PAT
-  # serves all three runners — it mints per-job tokens, so there is nothing to shard.
+  # serves all four runners — it mints per-job tokens, so there is nothing to shard.
   sops.secrets.github-runner-pat = { };
 
   services.github-runners = lib.genAttrs runnerNames mkRunner;

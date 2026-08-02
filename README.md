@@ -21,7 +21,7 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `configuration.nix` | systemd-boot, LAN-only (wifi deliberately dark), hardened SSH, sops, NetBird agent, docker. |
 | `hardware-configuration.nix` | Hand-authored from a live audit (Alder Lake-N AHCI, r8169 GbE, UEFI). |
 | `disko.nix` | Wipes the SATA SSD: 1 GiB ESP + ext4 root. Stateless box — nothing to back up. |
-| `modules/ci-runner.nix` | The manamesh runners: three slots, shared label `nixci`, docker-capable. |
+| `modules/ci-runner.nix` | The manamesh runners: four slots, shared label `nixci`, docker-capable. |
 | `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` (read-only deploy key) + `nixos-rebuild switch` on new rev. |
 | `secrets/nixci.yaml` | sops ciphertext: runner PAT, NetBird setup key, deploy key. |
 | `keys/nixmain.pub` | NixMain's SSH key, trusted for admin/recovery. |
@@ -36,7 +36,7 @@ after a reboot.) **Package updates**: weekly Renovate bumps
 `flake.lock` Friday evening and automerges once the **cloud** `flake check` gate is
 green — the gate stays on `ubuntu-latest` on purpose (a broken nixci must not gate
 its own fix; cost ≈ 30 min/month). A switch may interrupt in-flight CI jobs — up to
-three at once now that the runner has three slots — accepted, re-run them.
+four at once now that the runner has four slots — accepted, re-run them.
 
 Secret rotation: edit `secrets/nixci.yaml` with sops (admin recipients in
 `.sops.yaml`), merge — the timer delivers it. Plaintext staging only ever in the
