@@ -82,18 +82,33 @@ in
       set -uo pipefail
       err=""
 
+      # ⭐⭐ EVERY COMMAND SUBSTITUTION BELOW CARRIES `|| var=default`, AND THAT IS LOAD-BEARING.
+      # NixOS wraps `systemd.services.*.script` in `set -e` (read the rendered unit script if
+      # you doubt it), and this script adds `pipefail`. Together they mean a pipeline that
+      # legitimately reports "nothing found" — grep with no match exits 1 — KILLS THE SCRIPT
+      # before it can push. Caught live 2026-08-04: with all four runners stopped, the
+      # `"status":"online"` grep matched nothing, and the publisher exited 1 instead of
+      # reporting `no-runner-online`. The monitor died precisely when it had something to say,
+      # degrading to heartbeat-only and leaving a failed unit behind that would have poisoned
+      # the NEXT run's failed-units count with a misleading cause.
+      #
+      # The rule this file is built on: A HEALTH PUBLISHER MUST NOT BE ABLE TO EXIT BEFORE IT
+      # PUSHES. Every fact it gathers is best-effort with an explicit default; only the push
+      # is mandatory. msa2's publisher never hit this because none of its pipelines can
+      # legitimately fail — this one asks a question whose answer is sometimes "none".
+
       # --- what only this host can see -------------------------------------------------
-      pct=$(df --output=pcent / | tail -1 | tr -dc '0-9')
+      pct=$(df --output=pcent / | tail -1 | tr -dc '0-9') || pct=""
       # CI churn writes into the nix store and `nix.gc` is the only thing that shrinks it;
       # a full store fails builds while every other signal still looks green.
       [ "''${pct:-0}" -ge 90 ] && err="''${err}root-disk-''${pct}pct,"
 
-      nf=$(systemctl list-units --state=failed --no-legend --plain --no-pager | wc -l)
+      nf=$(systemctl list-units --state=failed --no-legend --plain --no-pager | wc -l) || nf=0
       [ "''${nf:-0}" -gt 0 ] && err="''${err}''${nf}-failed-units,"
 
       # --- the question systemd cannot answer: will a job be picked up? ----------------
       # --retry rides out a single transient blip rather than parking the train for an hour.
-      rtok="$(cat ${config.sops.secrets.github-runner-pat.path})"
+      rtok="$(cat ${config.sops.secrets.github-runner-pat.path})" || rtok=""
       # Body and status in one call, no temp file: the status rides a sentinel on the end.
       # curl still emits the -w string on a network failure (http_code=000), so the marker
       # is always present and the `case` below has a total set of branches.
@@ -107,7 +122,10 @@ in
         200)
           # Whitespace-normalised so this does not depend on GitHub's JSON pretty-printing.
           # Every self-hosted runner on this repo is one of ours (ADR-0057 retired msa2's).
-          online=$(printf '%s' "$resp" | tr -d ' \n' | grep -o '"status":"online"' | wc -l)
+          # `|| online=0` is the fix for the trap described at the top: zero matches is the
+          # ANSWER here, not an error, but grep reports it as exit 1 and pipefail + set -e
+          # would turn the answer into a dead script.
+          online=$(printf '%s' "$resp" | tr -d ' \n' | grep -o '"status":"online"' | wc -l) || online=0
           [ "''${online:-0}" -lt 1 ] && err="''${err}no-runner-online,"
           ;;
         ""|000)
@@ -126,7 +144,7 @@ in
 
       if [ -z "$err" ]; then ok=true; else ok=false; fi
 
-      tok="$(cat ${config.sops.secrets.gatus-push-token.path})"
+      tok="$(cat ${config.sops.secrets.gatus-push-token.path})" || tok=""
       # Best-effort: a FAILED push (curl error / Pi unreachable) is itself caught by Gatus's
       # heartbeat (the dead-man's-switch), so swallow curl errors here.
       curl -fsS -m 10 -X POST -H "Authorization: Bearer $tok" \
