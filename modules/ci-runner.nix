@@ -82,10 +82,15 @@ let
     # The label manamesh workflows target via runs-on. All three carry it, so
     # `runs-on: nixci` dispatches to whichever slot is free.
     extraLabels = [ "nixci" ];
+    # The job PATH is a dependency surface: every entry is a promise manamesh
+    # workflows may rely on, so it holds only what something DEMONSTRABLY needs.
+    # unzip + nodejs lived here purely for setup-opentofu (extraction, and the node
+    # shim it installed as `tofu`); manamesh#812 replaced that action with
+    # `nix shell --inputs-from . nixpkgs#opentofu`, so both left with it.
+    # JS actions are unaffected — they run on the runner's OWN bundled node, proven
+    # by the maiden run, where checkout succeeded before 8f44f67 put node here.
     extraPackages = [
       pkgs.docker # docker CLI on the job PATH (renovate action, kestra validate)
-      pkgs.unzip # setup-opentofu's tool-cache extraction (the tofu-check gate job)
-      pkgs.nodejs # setup-opentofu installs `tofu` as a node SHIM invoked by run-steps (maiden-run 127: `env: 'node': No such file or directory`)
     ];
     serviceOverrides = {
       # msa2 lessons carried over verbatim: restart on ANY exit (a crashed listener
