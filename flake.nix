@@ -45,6 +45,10 @@
         # Unattended GitOps self-update (headless replacement for nixsurfer's login engine).
         ./modules/self-update.nix
 
+        # Dead-man's-switch health push to the estate's Gatus (manamesh ADR-0033): the only
+        # CI runner the estate has was, until this, the one host nothing watched.
+        ./modules/health-publisher.nix
+
         # Stamp the running config's git revision so self-update's cheap check can compare
         # `git rev-parse HEAD` against `nixos-version --json .configurationRevision`.
         ({ self, ... }: {
