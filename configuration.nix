@@ -52,9 +52,11 @@
   # Identity, groups and policies are owned in manamesh's Terraform; this host only
   # runs the agent (same split as nixsurfer/meglaptop). Enrollment uses a one-time
   # setup key from sops; the agent reconnects from its own state afterwards.
-  # Intended ACL scope (manamesh-side PR): Gatus host-health push to the Pi + admin
-  # SSH from Daniel — nothing else. CI traffic itself never rides the mesh: the
-  # runner long-polls github.com outbound on 443.
+  # ACL scope: Gatus host-health push to the Pi + admin SSH from Daniel — and, since
+  # 2026-08-08 (manamesh #951/#952, ADR-0070 §5 revised), srv_acc_forge +
+  # srv_acc_gitlab: the GitLab gate runners (modules/forge-runners.nix) long-poll and
+  # clone both GitLab instances over the mesh. The ACTIONS runner still long-polls
+  # github.com outbound on 443 — that lane retires at the manamesh cutover.
   services.netbird.ui.enable = false;
   services.netbird.clients.mesh = {
     port = 51820;

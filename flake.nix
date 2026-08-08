@@ -36,6 +36,10 @@
         # The reason this box exists: the manamesh GitHub Actions runner (ADR-0057).
         ./modules/ci-runner.nix
 
+        # The GitLab gate runners: nixci as the estate's one architecture gate box
+        # (manamesh ADR-0070 §5 as revised 2026-08-08) — docker executor, never shell.
+        ./modules/forge-runners.nix
+
         # LAN-primary networking with event-driven Wi-Fi failover (SpareWiFi).
         ./modules/lan-wifi-failover.nix
 
