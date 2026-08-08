@@ -1,9 +1,20 @@
 # nixci
 
-NixOS configuration for **nixci** — the manamesh estate's dedicated GitHub Actions
-runner (manamesh **ADR-0057**): a Beelink Mini S (Intel N100, 4c, 16 GB RAM, 512 GB
-SATA SSD, GbE) that runs **all** of manamesh's workflows so cloud Actions minutes stop
-existing as a constraint, and msa2 sheds its co-hosted gate runner (ADR-0024 lane).
+NixOS configuration for **nixci** — the manamesh estate's dedicated CI box
+(manamesh **ADR-0057**, extended by **ADR-0070**): a Beelink Mini S (Intel N100, 4c,
+16 GB RAM, 512 GB SATA SSD, GbE) that runs **all** of manamesh's GitHub workflows —
+cloud Actions minutes stop existing as a constraint, msa2 sheds its co-hosted gate
+runner (ADR-0024 lane) — and, since 2026-08-08, the **architecture gate runners**
+for both GitLab instances (forge + msa2, `modules/forge-runners.nix`).
+
+> **Origin note (2026-08-08, manamesh's forge-nixci-repo):** this repo lives on
+> **msa2's GitLab** — `https://gitlab.manamesh.org/manamesh/nixci` — hosted **and**
+> gated there (ADR-0070 §4 as revised: the CI box gates every *other* architecture
+> repo, so its own config is the one deliberate exception to nixci-gates-all; a
+> runner must never gate its own fix). The gate is msa2's untagged `manamesh-ci`
+> lane (`.gitlab-ci.yml`); ADR-0057 §5's `ubuntu-latest` lane is retired. The
+> GitHub copy is frozen — read-only history, archived at manamesh's
+> forge-cut-github.
 
 Shape: the [nixsurfer](https://github.com/TraceKotae/nixsurfer) standalone-repo
 pattern (own flake, disko, `nixos-anywhere`), stripped headless, with two deltas:
@@ -21,26 +32,33 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `configuration.nix` | systemd-boot, LAN-only (wifi deliberately dark), hardened SSH, sops, NetBird agent, docker. |
 | `hardware-configuration.nix` | Hand-authored from a live audit (Alder Lake-N AHCI, r8169 GbE, UEFI). |
 | `disko.nix` | Wipes the SATA SSD: 1 GiB ESP + ext4 root. Stateless box — nothing to back up. |
-| `modules/ci-runner.nix` | The manamesh runners: four slots, shared label `nixci`, docker-capable. |
-| `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` (read-only deploy key) + `nixos-rebuild switch` on new rev. |
-| `secrets/nixci.yaml` | sops ciphertext: runner PAT, NetBird setup key, deploy key. |
+| `.gitlab-ci.yml` | The gate: `flake check` + explicit toplevel eval, UNTAGGED on msa2's `manamesh-ci` lane — never this box's own runner. |
+| `modules/ci-runner.nix` | The manamesh Actions runners: four slots, shared label `nixci`, docker-capable. |
+| `modules/forge-runners.nix` | The two GitLab gate runner entries (forge instance runner + msa2's `nix`-tagged lane) — docker executor, never shell. |
+| `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` from msa2's GitLab (read-only deploy token over the mesh) + `nixos-rebuild switch` on new rev. |
+| `secrets/nixci.yaml` | sops ciphertext: runner PAT, NetBird setup key (+ the retired GitHub deploy key's ciphertext, swept at the next attended edit). |
+| `secrets/gitlab.yaml` | sops ciphertext: the self-update deploy-token pair (username + secret). |
+| `secrets/forge-runners.yaml` | sops ciphertext: the two GitLab runner auth-token env files. |
 | `keys/nixmain.pub` | NixMain's SSH key, trusted for admin/recovery. |
 
 ## How updates work (day-2)
 
 There is no attended step. `nixci-self-update.timer` pulls this repo every 15 min —
 at :14/:29/:44/:59 UTC, phase-locked *behind* msa2's estate-cache builder (:07/15,
-manamesh ADR-0060), so a new rev is virtually always already served warm from the
-cache — and switches when `main` moves. (Plus `OnBootSec=2min`, to converge fast
-after a reboot.) **Package updates**: weekly Renovate bumps
-`flake.lock` Friday evening and automerges once the **cloud** `flake check` gate is
-green — the gate stays on `ubuntu-latest` on purpose (a broken nixci must not gate
-its own fix; cost ≈ 30 min/month). A switch may interrupt in-flight CI jobs — up to
-four at once now that the runner has four slots — accepted, re-run them.
+manamesh ADR-0060, which prebuilds this repo's main from the same GitLab origin),
+so a new rev is virtually always already served warm from the cache — and switches
+when `main` moves. (Plus `OnBootSec=2min`, to converge fast after a reboot.)
+Changes arrive as MRs gated on msa2's `manamesh-ci` lane — a broken runner here
+structurally cannot block its own fix (the un-wedge property, demonstrated at the
+move: this very change gated green with the box's runner service deliberately
+stopped). **Package updates**: the weekly Renovate lane retired with the GitHub
+exit; Renovate returns via manamesh's forge-train-and-bots — until then
+`flake.lock` bumps are attended MRs. A switch may interrupt in-flight CI jobs — up
+to four Actions slots plus two GitLab jobs — accepted, re-run them.
 
-Secret rotation: edit `secrets/nixci.yaml` with sops (admin recipients in
-`.sops.yaml`), merge — the timer delivers it. Plaintext staging only ever in the
-session scratchpad, never in this checkout (Nextcloud-synced tree).
+Secret rotation: edit the sops file with the admin recipients in `.sops.yaml`,
+merge — the timer delivers it. Plaintext staging only ever in the session
+scratchpad, never in this checkout (Nextcloud-synced tree).
 
 ## Install (from NixMain)
 
@@ -62,7 +80,8 @@ Do **not** pass `--generate-hardware-config`; filesystems are owned by `disko.ni
 ## After install
 
 1. NetBird enrolls with the sops setup key (one-time; agent state persists).
-2. The runner registers against `TraceKotae/manamesh` with label `nixci` — verify
-   under repo → Settings → Actions → Runners.
+2. The Actions runners register against `TraceKotae/manamesh` with label `nixci`
+   (until the manamesh cutover); the GitLab runners poll both instances with their
+   sops auth tokens.
 3. manamesh-side (separate PRs there): tofu peer/ACL (Gatus push + admin SSH),
    workflows `runs-on: nixci` flip, msa2 `ciRunner` retirement.
