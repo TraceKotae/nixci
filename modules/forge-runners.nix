@@ -1,4 +1,4 @@
-{ config, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 # The GitLab gate runners — manamesh ADR-0070 §5 as revised 2026-08-08: nixci is the
 # estate's ONE architecture gate box, running two runner entries against two instances:
 #
@@ -27,11 +27,18 @@
 # would make container uid 0 a TRUSTED nix client (store-poisoning surface). No mount,
 # no trust question: this runner's jobs cannot touch the host store at all.
 #
-# When the manamesh gate ports here (child 7 — it BUILDS every host toplevel), revisit
-# with measurements: the tuning knobs are substitution from the estate nixcache
-# (containers NAT as this host, which srv_acc_nixcache already covers — an extra_hosts
-# pin away) and/or a per-entry persistent store volume (serial within the entry).
-# Neither is needed for eval-only gates; neither reintroduces the daemon socket.
+# THE CHILD-7 REVISIT, DECIDED (Daniel, 2026-08-08, with the manamesh gate port):
+# forge-gate gains a PERSISTENT /nix volume (pin-keyed, below). The manamesh gate
+# BUILDS every host toplevel, and on a per-job ephemeral store each of the hundreds
+# of runs ahead would re-substitute the full closure union (~5 GB) from
+# cache.nixos.org — a structural cost, not a measurement question. The volume makes
+# runs delta-only: the same economics as the Actions lane's warm host store, without
+# reintroducing the daemon socket. forgepi-gate and every other eval-only job stay
+# ephemeral — the paragraph above remains their record. The OTHER knob once named
+# here — substitution from the estate nixcache (containers NAT as this host, which
+# srv_acc_nixcache already covers — an extra_hosts pin away) — is deliberately NOT
+# taken: with a warm volume the residual delta traffic is small, and ADR-0060 keeps
+# that cache out of load-bearing paths.
 #
 # Registration is the auth-token flow: tags/untagged/protected live on the runner
 # RECORD (minted in the UI: tag `nix`, untagged off, protected off); the sops env
@@ -43,6 +50,25 @@ let
   # forgepi's .gitlab-ci.yml carries. Store is per-job ephemeral, so no host/daemon
   # version coupling exists; bump opportunistically.
   gateImage = "docker.io/nixos/nix:2.34.8@sha256:1a711b619c8a713eff32c3f8d8781b3b4d0130cb91c0a57f67e87abfeeb90b01";
+
+  # forge-gate's persistent store volume — the child-7 decision (header). A NAMED
+  # volume, never a host bind path: docker seeds a named volume from the image's own
+  # /nix on first use, where an empty bind mount at /nix would SHADOW it — the same
+  # breakage class the store-mount paragraph above records, from the other side. The
+  # name is DERIVED from the gateImage pin because /nix/var/nix/profiles lives INSIDE
+  # the volume: unkeyed, a pin bump would keep running the PREVIOUS nix out of the
+  # volume — silently, the digest no longer meaning what it says. Keyed, a bump
+  # starts a fresh volume: one cold seed run, and the orphaned old volume is
+  # `docker volume rm` fodder on the box. That reset is also the GC policy
+  # (upstream nix releases ~6-weekly; expect ~10-25 GB between resets on the 512 GB
+  # root — wipe any time, the cost is one cold run). Trust note, eyes open: gate
+  # jobs can now write store state that later jobs REUSE — plain nix, no daemon
+  # verification. Accepted inside ADR-0057's trust domain (what reaches the gate is
+  # our own commits and bot bumps; the socket stays out either way). Concurrent
+  # jobs share the store safely — nix's local store takes its own big-lock +
+  # per-path locks across processes; contention slows, never corrupts.
+  gateImageVersion = lib.head (lib.splitString "@" (lib.elemAt (lib.splitString ":" gateImage) 1));
+  gateNixVolume = "forge-gate-nix-${gateImageVersion}";
 
   mkGate = envSecret: {
     authenticationTokenConfigFile = config.sops.secrets.${envSecret}.path;
@@ -86,7 +112,12 @@ in
     # cutover, not before.
     settings.concurrent = 2;
     services = {
-      forge-gate = mkGate "forge-runner-env";
+      # The one non-ephemeral entry (header: the child-7 decision). dockerDisableCache
+      # still kills the runner's IMPLICIT cache volumes; this explicit /nix volume is
+      # the single deliberate exception to "no state between runs" on this box.
+      forge-gate = mkGate "forge-runner-env" // {
+        dockerVolumes = [ "${gateNixVolume}:/nix" ];
+      };
       forgepi-gate = mkGate "forgepi-runner-env";
     };
   };
