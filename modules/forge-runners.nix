@@ -16,38 +16,46 @@
 # Actions slots (ci-runner.nix), which hand the socket to every job; those retire at
 # the manamesh cutover.
 #
-# NIX WITHOUT SHELL: jobs run in a digest-pinned nix image with the host store mounted
-# READ-ONLY plus the nix-daemon socket; NIX_REMOTE=daemon. Eval runs in the container,
-# builds run host-side inside nix's own build sandbox against the warm store — the
-# nixcache substituters (configuration.nix) apply daemon-side, untouched. The image
-# version tracks the HOST nix (2.34.8) so client/daemon protocol never skews; bump the
-# pin when the host nix moves.
+# NIX WITHOUT SHELL — and without the host store. Jobs run PLAIN nix inside the
+# digest-pinned image with a per-job ephemeral store: the exact shape forgepi's gate
+# has run proven on msa2's untagged lane (its .gitlab-ci.yml header holds the record).
+# An eval-only gate pays ~tens of MB of flake-input source fetches per run and builds
+# no closures — the cost msa2's lane already pays happily. Deliberately NO
+# /nix/store:ro mount and NO nix-daemon socket (the first draft carried both, caught
+# pre-merge-of-any-job): a bind-mounted host store SHADOWS the image's own /nix/store,
+# where a nix image keeps every binary it has — total breakage — and the daemon socket
+# would make container uid 0 a TRUSTED nix client (store-poisoning surface). No mount,
+# no trust question: this runner's jobs cannot touch the host store at all.
 #
-# KNOWN LIMIT, to MEASURE at Done-means rather than assume (forge-runners task in
-# manamesh): without userns, uid 0 inside a job container is uid 0 on the daemon
-# socket, which nix treats as trusted. If measurement confirms it, the bound tightens
-# in a follow-up (non-root job user or userns) — recorded in the task log either way.
+# When the manamesh gate ports here (child 7 — it BUILDS every host toplevel), revisit
+# with measurements: the tuning knobs are substitution from the estate nixcache
+# (containers NAT as this host, which srv_acc_nixcache already covers — an extra_hosts
+# pin away) and/or a per-entry persistent store volume (serial within the entry).
+# Neither is needed for eval-only gates; neither reintroduces the daemon socket.
 #
 # Registration is the auth-token flow: tags/untagged/protected live on the runner
 # RECORD (minted in the UI: tag `nix`, untagged off, protected off); the sops env
 # files carry CI_SERVER_URL + CI_SERVER_TOKEN. Tokens rotate by re-mint + sops edit +
 # merge.
 let
-  # Multi-arch index digest, resolved from Docker Hub 2026-08-08; version matches the
-  # host daemon exactly (see header). Grep for "2.34" when bumping the host.
+  # The default job image (jobs may pin their own, within allowed_images below).
+  # Multi-arch index digest, resolved from Docker Hub 2026-08-08 — the same pin
+  # forgepi's .gitlab-ci.yml carries. Store is per-job ephemeral, so no host/daemon
+  # version coupling exists; bump opportunistically.
   gateImage = "docker.io/nixos/nix:2.34.8@sha256:1a711b619c8a713eff32c3f8d8781b3b4d0130cb91c0a57f67e87abfeeb90b01";
 
   mkGate = envSecret: {
     authenticationTokenConfigFile = config.sops.secrets.${envSecret}.path;
     executor = "docker";
     dockerImage = gateImage;
-    # A repo's .gitlab-ci.yml cannot pull anything else onto this runner: gate jobs run
-    # our image or they do not run here. Loosened deliberately if a docker-class lane
-    # (Renovate, manamesh child 9) ever lands on this runner — never by accident.
-    dockerAllowedImages = [ gateImage ];
-    dockerVolumes = [
-      "/nix/store:/nix/store:ro"
-      "/nix/var/nix/daemon-socket:/nix/var/nix/daemon-socket"
+    # A repo's .gitlab-ci.yml cannot pull arbitrary images onto this runner: nixos/nix
+    # only (both spellings — allowed_images matches the job's literal image STRING, and
+    # forgepi's gate writes it registry-less; the digest pin lives in each repo's CI
+    # file per ADR-0010). Loosened deliberately if a docker-class lane (Renovate,
+    # manamesh child 9) ever lands on this runner — never by accident.
+    dockerAllowedImages = [
+      "nixos/nix*"
+      "docker.io/nixos/nix*"
     ];
     # Job containers ride dockerd's pinned PUBLIC resolvers (configuration.nix), so the
     # two mesh names are pinned here — sidecar peer IPs from `getent hosts` on this box,
@@ -59,9 +67,6 @@ let
     ];
     dockerDisableCache = true; # hermetic jobs — no cache volumes shared between runs
     dockerPullPolicy = "if-not-present"; # digest-pinned; no per-job registry round-trip
-    environmentVariables = {
-      NIX_REMOTE = "daemon";
-    };
     limit = 2;
   };
 in
