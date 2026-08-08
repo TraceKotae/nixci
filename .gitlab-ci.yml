@@ -1,0 +1,35 @@
+# The gate for THIS repo (manamesh ADR-0070 §4/§5 as revised 2026-08-08, the
+# forge-nixci-repo task): hosted on msa2's GitLab and gated by msa2's UNTAGGED build
+# lane (`manamesh-ci`, docker executor; jobs set their own image — the edgewalk
+# non-image-job precedent). Deliberately NOT this box's own `nix`-tagged runner:
+# nixci runs every OTHER architecture repo's gate, so its own config gating there
+# would be exactly the "runner gating its own host" case the ADR-0070 invariant
+# names — the tag routes around self-gating, and untagged IS the msa2 lane. This
+# file replaces ADR-0057 §5's ubuntu-latest lane: the un-wedge property is
+# structural now (a config that breaks this box's runner still gates on msa2, and
+# nothing on this box can block it).
+#
+# nixci is x86_64 like the runner, so bare `nix flake check` DOES evaluate this
+# host's config — the explicit toplevel drvPath eval stays anyway (the forgepi
+# template's lesson: a gate that silently skips its one load-bearing eval is the
+# failure class forgepi actually hit; explicit beats incidental).
+#
+# Image pinned by digest (ADR-0010). No bot watches this file yet — Renovate
+# reaches msa2's GitLab with manamesh's forge-train-and-bots; bump by hand until
+# then (the accepted dark window, same as the flake inputs').
+
+flake-check:
+  image: nixos/nix:2.34.8@sha256:1a711b619c8a713eff32c3f8d8781b3b4d0130cb91c0a57f67e87abfeeb90b01
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"
+  interruptible: true # a superseded MR pipeline yields the lane
+  variables:
+    NIX_CONFIG: |
+      experimental-features = nix-command flakes
+      accept-flake-config = true
+  script:
+    - nix flake check --print-build-logs
+    # The line that actually gates (see header): explicit eval of the host config.
+    - nix eval .#nixosConfigurations.nixci.config.system.build.toplevel.drvPath
+  timeout: 30m
