@@ -74,14 +74,23 @@ let
     authenticationTokenConfigFile = config.sops.secrets.${envSecret}.path;
     executor = "docker";
     dockerImage = gateImage;
-    # A repo's .gitlab-ci.yml cannot pull arbitrary images onto this runner: nixos/nix
-    # only (both spellings — allowed_images matches the job's literal image STRING, and
-    # forgepi's gate writes it registry-less; the digest pin lives in each repo's CI
-    # file per ADR-0010). Loosened deliberately if a docker-class lane (Renovate,
-    # manamesh child 9) ever lands on this runner — never by accident.
+    # A repo's .gitlab-ci.yml cannot pull arbitrary images onto this runner: NAMED
+    # repos only, both spellings each — allowed_images matches the job's literal image
+    # STRING, and forgepi's gate writes it registry-less; the digest pin lives in each
+    # repo's CI file per ADR-0010. The "loosened deliberately, never by accident"
+    # clause fired 2026-08-08 (manamesh forge-manamesh-gate port decisions, Daniel):
+    # kestra/kestra carries the flow-validation gate (job-in-image — its pin is
+    # lockstep-asserted against app/kestra/compose.yaml by the job itself), and
+    # renovate/renovate is the platform=gitlab lane (dry-run during the soak, the
+    # real venue at manamesh's forge-train-and-bots). Still no socket, same egress
+    # deny — the fence names image repos, never "any image".
     dockerAllowedImages = [
       "nixos/nix*"
       "docker.io/nixos/nix*"
+      "kestra/kestra*"
+      "docker.io/kestra/kestra*"
+      "renovate/renovate*"
+      "docker.io/renovate/renovate*"
     ];
     # Job containers ride dockerd's pinned PUBLIC resolvers (configuration.nix), so the
     # two mesh names are pinned here — sidecar peer IPs from `getent hosts` on this box,
