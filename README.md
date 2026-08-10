@@ -40,7 +40,7 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `modules/forge-runners.nix` | The two GitLab gate runner entries (forge instance runner + msa2's `nix`-tagged lane) — docker executor, never shell. |
 | `modules/health-publisher.nix` | Hourly dead-man's-switch push to Gatus: disk, failed units, `gitlab-runner` active, and the forge registration via `runners/verify`. |
 | `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` from msa2's GitLab (read-only deploy token over the mesh) + `nixos-rebuild switch` on new rev. |
-| `secrets/nixci.yaml` | sops ciphertext: NetBird setup key, Wi-Fi PSK env — plus two INERT entries no module declares any more (`github-runner-pat`, `nixci-deploy-key`), so sops-nix never stages them; both die at the next attended edit, which needs a YubiKey touch. |
+| `secrets/nixci.yaml` | sops ciphertext: NetBird setup key + Wi-Fi PSK env. (`github-runner-pat` and the retired `nixci-deploy-key` were swept out 2026-08-10.) |
 | `secrets/gitlab.yaml` | sops ciphertext: the self-update deploy-token pair (username + secret). |
 | `secrets/forge-runners.yaml` | sops ciphertext: the two GitLab runner auth-token env files. |
 | `keys/nixmain.pub` | NixMain's SSH key, trusted for admin/recovery. |
