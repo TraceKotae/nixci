@@ -19,30 +19,54 @@
 # A failed push (Pi unreachable, mesh down) is deliberately swallowed below, because the
 # heartbeat already catches exactly that — the same reasoning as msa2's publisher.
 #
-# ⭐⭐ WHY THE PREDICATE ASKS GITHUB, AND NOT JUST systemd. The naive port — disk plus
+# ⭐⭐ WHY THE PREDICATE ASKS THE FORGE, AND NOT JUST systemd. The naive port — disk plus
 # `systemctl --state=failed` — would report a perfectly healthy nixci while no job is ever
-# picked up, which is the very failure this file exists to catch. Two reasons, both from
-# modules/ci-runner.nix:
+# picked up, which is the very failure this file exists to catch. What makes that gap real
+# has changed with the runners underneath it, so the reasoning is restated rather than
+# inherited:
 #
-#   1. The runners are `ephemeral = true`: each deregisters, wipes state and re-registers
-#      after EVERY job. "The unit is active" is therefore a noisy signal by construction.
-#   2. They run under `Restart = always` / `RestartSec = 5`. A crashlooping runner is
-#      resurrected every 5 s and so NEVER settles into systemd's `failed` state. It would
-#      not appear in `--state=failed` at all.
+#   THEN (the retired Actions slots, modules/ci-runner.nix): the four runners were
+#   `ephemeral = true` and `Restart = always` / `RestartSec = 5`. "The unit is active" was
+#   noise by construction, and a crashlooping runner was resurrected every 5 s and so NEVER
+#   settled into systemd's `failed` state. systemd could not answer the question at all.
 #
-# So the only honest question is the one GitHub can answer: *is a runner registered and
-# online, such that a queued job would be picked up?* The PAT that answers it is already on
-# this box (it is what mints the registration tokens), so this costs no new credential, and
-# Gatus stays secret-less — it merely receives a push. That is the ADR-0033 role split
-# applied to a fact only this host holds.
+#   NOW (modules/forge-runners.nix): ONE long-lived `gitlab-runner` unit serves both
+#   registrations, and it is `Restart=no` (measured on the box 2026-08-10, not assumed). A
+#   crash therefore DOES land in `failed` and the failed-units count above sees it. But a
+#   CLEAN exit lands in `inactive`, which `--state=failed` does not report — so the unit is
+#   asserted explicitly below rather than left to that count.
 #
-# ⭐ WHY "AT LEAST ONE ONLINE", NOT "ALL FOUR". `runnerNames` declares four slots, but the
-# ephemeral cycle means the registered count legitimately fluctuates — measured 2026-08-04,
-# the API reported 2 of 4 while the other two were mid-re-registration. A count-based
-# predicate would flap forever and, because the update train reads Gatus `results`, each
-# flap would park estate updates. One online runner means work gets picked up; that is the
-# property worth asserting. `busy` is deliberately NOT consulted: every runner busy means
-# jobs QUEUE, which is healthy CI under load, not an outage.
+# systemd still cannot answer the other half: a live runner process whose REGISTRATION has
+# died — token revoked or expired, runner record deleted, forge unreachable from this box —
+# polls forever and picks up nothing, looking perfectly healthy locally. That question only
+# the forge can answer, and `POST /api/v4/runners/verify` answers it with the runner's OWN
+# auth token: 200 means the instance is reachable, the token is valid and the record exists.
+# So this still costs NO new credential (the same property the GitHub PAT had — it is the
+# credential the runner already authenticates with), and Gatus stays secret-less, merely
+# receiving a push. That is the ADR-0033 role split applied to a fact only this host holds.
+#
+# ⭐⭐ NEVER LET THE VERIFY RESPONSE BODY REACH A LOG OR THE PUSH. A 200 echoes the runner
+# token straight back — `{"id":…,"token":"glrt-…","token_expires_at":…}`, measured against
+# both instances 2026-08-10. The call below sends the body to /dev/null and keeps only the
+# HTTP code, which is the entire fact this predicate needs. Anything that starts parsing
+# that body has to re-earn this.
+#
+# ⭐ WHAT THIS DELIBERATELY DOES NOT ASSERT, so a later session does not read more into a
+# green tile than is there:
+#
+#   - `forgepi-gate` (the msa2-instance registration) is NOT verified, only `forge-gate`.
+#     A veto over estate updates must fire for things that genuinely block the estate: the
+#     forge gates every architecture repo, so its death pauses deploys (manamesh ADR-0070
+#     §7), while msa2's GitLab going down would park the train for something the train does
+#     not depend on. That is the illegitimate-veto shape the cadence note below warns
+#     about. forgepi-gate's own failure surfaces at forgepi's gate, loudly, on the next MR.
+#   - Token EXPIRY is caught when it fires (403 → a named non-200), never in advance. The
+#     verify response carries `token_expires_at`, but reading it means parsing the body
+#     this file just refused to touch.
+#   - A runner process that is alive and authenticated but wedged mid-poll still reads
+#     green. The old GitHub predicate had the same blind spot from the other side (a
+#     registration can report `online` while the slot is stuck), so this is not a
+#     regression — it is the residual, and it is what the heartbeat is for.
 #
 # ⭐ CADENCE IS DELIBERATELY SLOW — hourly (Daniel, 2026-08-04), against msa2's 5 minutes.
 # This endpoint gates the update train (see the manamesh-side config comment), so a twitchy
@@ -62,8 +86,6 @@ let
 
   # Push key is <group>_<name> — the endpoint is `nixci` in Gatus group `hosts`.
   endpoint = "hosts_nixci";
-
-  repo = "TraceKotae/manamesh";
 in
 {
   # Its own file rather than a key in secrets/nixci.yaml — this is the estate's SHARED Gatus
@@ -106,41 +128,50 @@ in
       nf=$(systemctl list-units --state=failed --no-legend --plain --no-pager | wc -l) || nf=0
       [ "''${nf:-0}" -gt 0 ] && err="''${err}''${nf}-failed-units,"
 
-      # --- the question systemd cannot answer: will a job be picked up? ----------------
-      # --retry rides out a single transient blip rather than parking the train for an hour.
-      rtok="$(cat ${config.sops.secrets.github-runner-pat.path})" || rtok=""
-      # Body and status in one call, no temp file: the status rides a sentinel on the end.
-      # curl still emits the -w string on a network failure (http_code=000), so the marker
-      # is always present and the `case` below has a total set of branches.
-      resp=$(curl -sS -m 20 --retry 2 --retry-delay 5 -w '|HTTP:%{http_code}' \
-        -H "Authorization: Bearer $rtok" \
-        -H "Accept: application/vnd.github+json" \
-        "https://api.github.com/repos/${repo}/actions/runners" 2>/dev/null || true)
-      code="''${resp##*|HTTP:}"
+      # --- half one: the process. `is-active`, not the failed-units count above ----------
+      # gitlab-runner is Restart=no, so a CRASH does reach `failed` and is already counted —
+      # but a clean exit reaches `inactive` and is not. Assert the state this file actually
+      # depends on instead of inferring it. `|| gr=...` because is-active EXITS NON-ZERO for
+      # every non-active state, which is precisely when we need its answer (the rule at the
+      # top of this script: nothing may exit before the push).
+      gr=$(systemctl is-active gitlab-runner) || gr="''${gr:-unknown}"
+      [ "''${gr:-unknown}" != "active" ] && err="''${err}gitlab-runner-''${gr:-unknown},"
 
-      case "$code" in
-        200)
-          # Whitespace-normalised so this does not depend on GitHub's JSON pretty-printing.
-          # Every self-hosted runner on this repo is one of ours (ADR-0057 retired msa2's).
-          # `|| online=0` is the fix for the trap described at the top: zero matches is the
-          # ANSWER here, not an error, but grep reports it as exit 1 and pipefail + set -e
-          # would turn the answer into a dead script.
-          online=$(printf '%s' "$resp" | tr -d ' \n' | grep -o '"status":"online"' | wc -l) || online=0
-          [ "''${online:-0}" -lt 1 ] && err="''${err}no-runner-online,"
-          ;;
-        ""|000)
-          # Cannot reach GitHub at all. This box's whole job is long-polling github.com, so
-          # this is a real outage from the estate's point of view even when the fault is
-          # upstream — and if GitHub itself is down, a parked train is correct anyway.
-          err="''${err}github-unreachable,"
-          ;;
-        *)
-          # Reached GitHub but the answer is not usable — an expired or rescoped PAT is the
-          # likely cause, and that silently stops runner registration too. Name the code
-          # rather than guess at the reason.
-          err="''${err}runners-api-http-''${code},"
-          ;;
-      esac
+      # --- half two: the registration the process depends on -----------------------------
+      # Only the forge can say whether this box's runner record is still good. --retry rides
+      # out a single transient blip rather than parking the train for an hour.
+      # ⭐ -o /dev/null is LOAD-BEARING, not tidiness: a 200 body echoes the runner token
+      # back (header). The HTTP code is the whole answer, so the body is never held at all.
+      # curl still emits the -w string on a network failure (http_code=000), so the `case`
+      # below has a total set of branches.
+      ef=${config.sops.secrets.forge-runner-env.path}
+      furl=$(grep -E '^CI_SERVER_URL=' "$ef" | cut -d= -f2-) || furl=""
+      ftok=$(grep -E '^CI_SERVER_TOKEN=' "$ef" | cut -d= -f2-) || ftok=""
+      if [ -z "''${furl:-}" ] || [ -z "''${ftok:-}" ]; then
+        # The env file is unreadable or has changed shape — the runner cannot be
+        # authenticating either. Distinct from a forge outage, so name it distinctly.
+        err="''${err}forge-runner-env-unreadable,"
+      else
+        code=$(curl -sS -m 20 --retry 2 --retry-delay 5 -o /dev/null -w '%{http_code}' \
+          -X POST "''${furl}/api/v4/runners/verify" \
+          --data-urlencode "token=''${ftok}" 2>/dev/null) || code="000"
+
+        case "''${code:-000}" in
+          200) : ;; # registered, reachable, token good — a queued job has somewhere to land
+          ""|000)
+            # Cannot reach the forge at all. The gate runs against it, so from the estate's
+            # point of view this is an outage even when the fault is on the forge's side —
+            # and if the forge is down, a parked train is correct anyway.
+            err="''${err}forge-unreachable,"
+            ;;
+          *)
+            # Reached the forge but the answer is not usable — 403 is a revoked, expired or
+            # deleted runner registration, which silently stops job pickup. Name the code
+            # rather than guess at the reason.
+            err="''${err}forge-verify-http-''${code},"
+            ;;
+        esac
+      fi
 
       if [ -z "$err" ]; then ok=true; else ok=false; fi
 
