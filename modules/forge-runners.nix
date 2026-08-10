@@ -12,9 +12,9 @@
 # CI. A shell job would run with this box's ambient reach (LAN position, mesh identity,
 # state shared across jobs); a docker job gets a throwaway filesystem and a bounded
 # network (MANAMESH-LAN below). Jobs get NO docker socket — the runner service holds it
-# to spawn containers, nothing mounts it inward. That is deliberately TIGHTER than the
-# Actions slots (ci-runner.nix), which hand the socket to every job; those retire at
-# the manamesh cutover.
+# to spawn containers, nothing mounts it inward. That was deliberately TIGHTER than the
+# Actions slots, which handed the socket to every job; those are gone as of 2026-08-10
+# (manamesh nixci-github-runner-retire), so this is now simply the posture of the box.
 #
 # NIX WITHOUT SHELL — and without the host store. Jobs run PLAIN nix inside the
 # digest-pinned image with a per-job ephemeral store: the exact shape forgepi's gate
@@ -115,11 +115,20 @@ in
 
   services.gitlab-runner = {
     enable = true;
-    # Transition sizing: 2 concurrent GitLab jobs BESIDE the four Actions slots
-    # (ci-runner.nix) — six potential jobs x ~2 GiB measured peak fits 15 GiB with the
-    # zram floor. Raise toward 4-5 when the Actions slots retire at the manamesh
-    # cutover, not before.
-    settings.concurrent = 2;
+    # The Actions slots this was sized around are gone (2026-08-10, manamesh
+    # nixci-github-runner-retire), so the transition sizing's own instruction — "raise
+    # toward 4-5 when the Actions slots retire, not before" — is taken here. FOUR, the
+    # conservative end of that range, and it is the box's core count (measured: 4 cores,
+    # 15 GiB): 4 x ~2 GiB measured peak = ~8 GiB, well inside 15 with the zram floor,
+    # where 2 left six of the gate's eight lint jobs queueing behind each other.
+    #
+    # Why not 5+, since the forge gate's `lint` stage fans out EIGHT wide: the heavy job
+    # is `flake-check`, which sits ALONE in the `check` stage and so never contends with
+    # the lint fan-out — the lint jobs are eval/lint-shaped and cheap. Slots past the
+    # core count would buy queueing order, not throughput, on a box whose gate work is
+    # substitution-bound (ADR-0057). PSI and the job-queue wait are the witnesses if that
+    # stops being true; raise then, with a measurement, the way this line got its 4.
+    settings.concurrent = 4;
     services = {
       # The one non-ephemeral entry (header: the child-7 decision). dockerDisableCache
       # still kills the runner's IMPLICIT cache volumes; this explicit /nix volume is

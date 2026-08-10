@@ -2,10 +2,14 @@
 
 NixOS configuration for **nixci** — the manamesh estate's dedicated CI box
 (manamesh **ADR-0057**, extended by **ADR-0070**): a Beelink Mini S (Intel N100, 4c,
-16 GB RAM, 512 GB SATA SSD, GbE) that runs **all** of manamesh's GitHub workflows —
-cloud Actions minutes stop existing as a constraint, msa2 sheds its co-hosted gate
-runner (ADR-0024 lane) — and, since 2026-08-08, the **architecture gate runners**
-for both GitLab instances (forge + msa2, `modules/forge-runners.nix`).
+16 GB RAM, 512 GB SATA SSD, GbE) that runs the estate's **architecture gate runners**
+for both GitLab instances (forge + msa2, `modules/forge-runners.nix`). Self-hosted CI
+minutes are free, so run count stops mattering and msa2 sheds its co-hosted gate
+runner (ADR-0024 lane).
+
+The box began life running all of manamesh's **GitHub Actions** workflows; those four
+ephemeral slots retired on 2026-08-10 with the estate's GitHub exit (manamesh
+`nixci-github-runner-retire`). Nothing here dials github.com any more.
 
 > **Origin note (2026-08-08, manamesh's forge-nixci-repo):** this repo lives on
 > **msa2's GitLab** — `https://gitlab.manamesh.org/manamesh/nixci` — hosted **and**
@@ -33,10 +37,10 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `hardware-configuration.nix` | Hand-authored from a live audit (Alder Lake-N AHCI, r8169 GbE, UEFI). |
 | `disko.nix` | Wipes the SATA SSD: 1 GiB ESP + ext4 root. Stateless box — nothing to back up. |
 | `.gitlab-ci.yml` | The gate: `flake check` + explicit toplevel eval, UNTAGGED on msa2's `manamesh-ci` lane — never this box's own runner. |
-| `modules/ci-runner.nix` | The manamesh Actions runners: four slots, shared label `nixci`, docker-capable. |
 | `modules/forge-runners.nix` | The two GitLab gate runner entries (forge instance runner + msa2's `nix`-tagged lane) — docker executor, never shell. |
+| `modules/health-publisher.nix` | Hourly dead-man's-switch push to Gatus: disk, failed units, `gitlab-runner` active, and the forge registration via `runners/verify`. |
 | `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` from msa2's GitLab (read-only deploy token over the mesh) + `nixos-rebuild switch` on new rev. |
-| `secrets/nixci.yaml` | sops ciphertext: runner PAT, NetBird setup key (+ the retired GitHub deploy key's ciphertext, swept at the next attended edit). |
+| `secrets/nixci.yaml` | sops ciphertext: NetBird setup key, Wi-Fi PSK env — plus two INERT entries no module declares any more (`github-runner-pat`, `nixci-deploy-key`), so sops-nix never stages them; both die at the next attended edit, which needs a YubiKey touch. |
 | `secrets/gitlab.yaml` | sops ciphertext: the self-update deploy-token pair (username + secret). |
 | `secrets/forge-runners.yaml` | sops ciphertext: the two GitLab runner auth-token env files. |
 | `keys/nixmain.pub` | NixMain's SSH key, trusted for admin/recovery. |
@@ -54,7 +58,7 @@ move: this very change gated green with the box's runner service deliberately
 stopped). **Package updates**: the weekly Renovate lane retired with the GitHub
 exit; Renovate returns via manamesh's forge-train-and-bots — until then
 `flake.lock` bumps are attended MRs. A switch may interrupt in-flight CI jobs — up
-to four Actions slots plus two GitLab jobs — accepted, re-run them.
+to four GitLab jobs — accepted, re-run them.
 
 Secret rotation: edit the sops file with the admin recipients in `.sops.yaml`,
 merge — the timer delivers it. Plaintext staging only ever in the session
@@ -80,8 +84,6 @@ Do **not** pass `--generate-hardware-config`; filesystems are owned by `disko.ni
 ## After install
 
 1. NetBird enrolls with the sops setup key (one-time; agent state persists).
-2. The Actions runners register against `TraceKotae/manamesh` with label `nixci`
-   (until the manamesh cutover); the GitLab runners poll both instances with their
-   sops auth tokens.
-3. manamesh-side (separate PRs there): tofu peer/ACL (Gatus push + admin SSH),
-   workflows `runs-on: nixci` flip, msa2 `ciRunner` retirement.
+2. The GitLab runners poll both instances with their sops auth tokens; confirm with
+   `gitlab-runner verify` or the `hosts_nixci` Gatus tile going green.
+3. manamesh-side (separate PRs there): tofu peer/ACL (Gatus push + admin SSH).

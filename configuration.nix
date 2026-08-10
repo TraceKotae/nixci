@@ -28,7 +28,7 @@
     openssh.authorizedKeys.keyFiles = [ ./keys/nixmain.pub ];
   };
   # Admin = possession of the nixmain key (githubpi precedent); the box holds no
-  # estate secrets to escalate to (see modules/ci-runner.nix header).
+  # estate secrets to escalate to (see modules/forge-runners.nix header).
   security.sudo.wheelNeedsPassword = false;
 
   services.openssh = {
@@ -55,8 +55,9 @@
   # ACL scope: Gatus host-health push to the Pi + admin SSH from Daniel — and, since
   # 2026-08-08 (manamesh #951/#952, ADR-0070 §5 revised), srv_acc_forge +
   # srv_acc_gitlab: the GitLab gate runners (modules/forge-runners.nix) long-poll and
-  # clone both GitLab instances over the mesh. The ACTIONS runner still long-polls
-  # github.com outbound on 443 — that lane retires at the manamesh cutover.
+  # clone both GitLab instances over the mesh. The Actions lane that long-polled
+  # github.com outbound on 443 is GONE (2026-08-10, manamesh nixci-github-runner-retire):
+  # nothing on this box dials github.com any more, and the mesh is the whole job.
   services.netbird.ui.enable = false;
   services.netbird.clients.mesh = {
     port = 51820;
@@ -71,11 +72,18 @@
   };
 
   # --- Docker for CI jobs ---------------------------------------------------
-  # THE deliberate difference from msa2's docker-less gate runner (manamesh
-  # ADR-0024): renovatebot/github-action and the kestra-flows validate job run
-  # containers. Accepted: the docker socket is root-equivalent ON THIS BOX — a
-  # dedicated, stateless machine that is its own trust domain. This is exactly the
-  # posture msa2 could never take, and the reason nixci exists.
+  # dockerd is here for the gitlab-runner DOCKER EXECUTOR: the runner service holds the
+  # socket to spawn each job's throwaway container (modules/forge-runners.nix).
+  #
+  # ⭐ THE TRUST POSTURE TIGHTENED ON 2026-08-10 and the old note here was inverted, so
+  # it is restated rather than trimmed. The Actions slots this file used to describe
+  # handed the docker socket to EVERY job (`SupplementaryGroups = [ "docker" ]`), which
+  # is root-equivalent on this box — accepted then because nixci is a dedicated,
+  # stateless machine that is its own trust domain, and the reason it could take a
+  # posture msa2 never could. Those slots are gone (manamesh nixci-github-runner-retire).
+  # Nothing mounts the socket inward any more: job containers get a throwaway filesystem
+  # and no docker access at all. The socket remains root-equivalent — it is simply no
+  # longer reachable from a job.
   virtualisation.docker.enable = true;
   # Containers can't use the host's resolv.conf here: netbird rewrites it to the
   # client's stub resolver on the box's OWN mesh IP (wt0-bound), which is unreachable
