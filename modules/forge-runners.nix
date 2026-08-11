@@ -150,6 +150,17 @@ in
     };
   };
 
+  # The module defaults the unit to reloadIfChanged = true, and reload OUTRANKS restart
+  # in switch-to-configuration — so a PACKAGE bump only SIGHUPs the old process, which
+  # re-reads config.toml and keeps running the old binary forever (measured 2026-08-11:
+  # the 18.11.3->19.1.1 switch left the daemon on the 18.11.3 store path with zero
+  # activation output; only /proc/<pid>/exe told the truth). Reload semantics trade the
+  # correctness of the one thing this box exists to run for not interrupting jobs the
+  # README already declares interruptible ("accepted, re-run them"). Restart-on-change
+  # matches the documented intent — and merging this very line delivers the pending
+  # restart, since it changes the unit file.
+  systemd.services.gitlab-runner.reloadIfChanged = lib.mkForce false;
+
   # manamesh ADR-0068, ported (hosts/msa2/container-egress.nix is the original, its
   # header the full reasoning): container-originated traffic gets NO path into private
   # address space — not the LAN this box sits on, not a 10/8 that does not exist yet.
