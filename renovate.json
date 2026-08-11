@@ -21,7 +21,7 @@
   ],
   "labels": ["dependencies"],
   "prHourlyLimit": 0,
-  "prConcurrentLimit": 3,
+  "prConcurrentLimit": 5,
   "rebaseWhen": "behind-base-branch",
   "dependencyDashboard": true,
   "dependencyDashboardApproval": false,
