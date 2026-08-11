@@ -55,9 +55,13 @@ when `main` moves. (Plus `OnBootSec=2min`, to converge fast after a reboot.)
 Changes arrive as MRs gated on msa2's `manamesh-ci` lane — a broken runner here
 structurally cannot block its own fix (the un-wedge property, demonstrated at the
 move: this very change gated green with the box's runner service deliberately
-stopped). **Package updates**: the weekly Renovate lane retired with the GitHub
-exit; Renovate returns via manamesh's forge-train-and-bots — until then
-`flake.lock` bumps are attended MRs. A switch may interrupt in-flight CI jobs — up
+stopped). **Package updates**: the press-fired Renovate lane
+proposes them (manamesh ADR-0071) — ignited by the estate's update-session press
+from the forgepi repo's `renovate` job, never a schedule. Lock-file maintenance
+(which moves `gitlab-runner` — from nixpkgs-unstable, deliberately: stable's
+ceiling is a full major behind the 19.x servers this box gates) and gate-image
+minors/patches/digests automerge on a green gate; majors open and wait. msa2's
+skew watcher pages if the runner falls out of the servers' window. A switch may interrupt in-flight CI jobs — up
 to four GitLab jobs — accepted, re-run them.
 
 Secret rotation: edit the sops file with the admin recipients in `.sops.yaml`,

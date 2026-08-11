@@ -6,6 +6,12 @@
     # configuration.nix in sync when bumping the release.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
+    # Unstable, for exactly ONE package: gitlab-runner (manamesh ADR-0071). The daemon
+    # must track the two 19.x GitLab servers it gates, and stable's ceiling is 18.11.3 —
+    # a full major behind, outside GitLab's stay-in-sync window. Everything else on this
+    # box stays on stable.
+    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
+
     disko.url = "github:nix-community/disko";
     disko.inputs.nixpkgs.follows = "nixpkgs";
 
@@ -13,7 +19,7 @@
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, disko, sops-nix, ... }: {
+  outputs = { self, nixpkgs, nixpkgs-unstable, disko, sops-nix, ... }: {
     nixosConfigurations.nixci = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
@@ -56,7 +62,7 @@
           system.configurationRevision = self.rev or self.dirtyRev or "dirty";
         })
       ];
-      specialArgs = { inherit self; };
+      specialArgs = { inherit self nixpkgs-unstable; };
     };
   };
 }

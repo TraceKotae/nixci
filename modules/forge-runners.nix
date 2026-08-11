@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, nixpkgs-unstable, ... }:
 # The GitLab gate runners — manamesh ADR-0070 §5 as revised 2026-08-08: nixci is the
 # estate's ONE architecture gate box, running two runner entries against two instances:
 #
@@ -115,6 +115,16 @@ in
 
   services.gitlab-runner = {
     enable = true;
+    # The daemon from UNSTABLE, deliberately (manamesh ADR-0071): this one binary gates
+    # both 19.x GitLab servers, and stable's ceiling is 18.11.3 — a full major behind,
+    # outside GitLab's "runner major.minor should stay in sync" window (measured
+    # 2026-08-10: nixos-26.05 = 18.11.3, unstable = 19.1.1). Unstable trails upstream by
+    # about a minor, which is inside it. The version moves when flake.lock moves — the
+    # press-fired Renovate lane's lock-maintenance MRs automerge on this repo's own gate
+    # (renovate.json) — and the skew watcher on msa2 is the signal if it falls behind
+    # again; a broken runner still cannot block its own fix (this repo gates on msa2's
+    # lane). If unstable proves unreliable, pivot to a pinned package then (ADR-0071).
+    package = nixpkgs-unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.gitlab-runner;
     # The Actions slots this was sized around are gone (2026-08-10, manamesh
     # nixci-github-runner-retire), so the transition sizing's own instruction — "raise
     # toward 4-5 when the Actions slots retire, not before" — is taken here. FOUR, the

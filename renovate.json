@@ -1,0 +1,53 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "The forge pair's press-fired lane (manamesh ADR-0071). Renovate reaches this repo from the forgepi repo's `renovate` job on msa2's GitLab — RENOVATE_REPOSITORIES lists exactly manamesh/forgepi + manamesh/nixci, fired by the estate's update-session press, never a schedule. Everything in THIS repo sits below the attend line (gitlab-ee lives in the forgepi repo), so it automerges on a green gate: lock-file maintenance — which moves gitlab-runner, the package the nixpkgs-unstable input exists for (flake.nix) — and the nix gate image's digests and minors/patches. Majors of the gate image do not automerge: they open at the press and wait, like every attend-class item.",
+    "The two in-repo copies of the nixos/nix gate image (.gitlab-ci.yml `image:` + modules/forge-runners.nix `gateImage`) move as ONE MR via the group rule — the runner's default image and the gate's own job image should not drift apart. A gateImage bump re-keys forge-gate's persistent /nix volume by construction (the pin-derived volume name in forge-runners.nix): one cold seed run after merge, documented there, and the old volume is `docker volume rm` fodder. forgepi's CI carries a third copy of the same pin; it rides that repo's own renovate.json — cross-repo skew accepted (no version coupling exists, the module header's record).",
+    "Automerge means GitLab merge-when-pipeline-succeeds on this repo's flake-check gate (msa2's untagged lane, merge_request_event rules). For image bumps the MR's pipeline runs INSIDE the new image, so a green gate is proof-by-use. The bot holds merge rights on this project for exactly this — the deliberate contrast to the forge bot's Developer-cannot-merge posture, recorded in ADR-0071."
+  ],
+  "extends": ["config:recommended", "docker:pinDigests"],
+  "enabledManagers": ["nix", "gitlabci", "custom.regex"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The runner's default job image in modules/forge-runners.nix — an image string inside .nix that no enabled manager reads (manamesh's kestra-in-services.nix precedent). Grouped with the .gitlab-ci.yml copy.",
+      "managerFilePatterns": ["/^modules/forge-runners\\.nix$/"],
+      "matchStrings": [
+        "gateImage = \"docker\\.io/nixos/nix:(?<currentValue>[\\d.]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
+      ],
+      "depNameTemplate": "docker.io/nixos/nix",
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "labels": ["dependencies"],
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 0,
+  "rebaseWhen": "behind-base-branch",
+  "dependencyDashboard": true,
+  "dependencyDashboardApproval": false,
+  "dependencyDashboardHeader": "Overview only — every lane opens as a real MR at the press (manamesh ADR-0071); nothing here takes a tick.",
+  "nix": { "enabled": true },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 10am on friday"],
+    "automerge": true
+  },
+  "packageRules": [
+    {
+      "description": "Release soak, the estate's standard (manamesh ADR-0049): version updates wait 3 days after publish; digest refreshes are exempt — they are the security stream.",
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "minimumReleaseAge": "3 days",
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "One MR for both copies of the gate image (see the description block).",
+      "matchPackageNames": ["nixos/nix", "docker.io/nixos/nix"],
+      "groupName": "nix gate image"
+    },
+    {
+      "description": "Below the attend line (ADR-0071): minors, patches and digests automerge on a green gate. Majors deliberately excluded — they open and wait for a human.",
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
+      "automerge": true
+    }
+  ]
+}
