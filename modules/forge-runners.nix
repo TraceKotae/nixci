@@ -102,7 +102,21 @@ let
     ];
     dockerDisableCache = true; # hermetic jobs — no cache volumes shared between runs
     dockerPullPolicy = "if-not-present"; # digest-pinned; no per-job registry round-trip
-    limit = 2;
+    # limit is the knob that actually binds — measured 2026-08-13 (manamesh
+    # nixci-runner-concurrency): with concurrent=4 live for two days, the daemon never
+    # held more than 2 forge jobs because THIS cap sat at 2; every multi-minute gate
+    # wait traced to both slots busy (one flake-check + one other). Match the global
+    # ceiling so `concurrent` alone governs.
+    limit = 5;
+    # Per-job memory ceiling (Daniel's 3g, 2026-08-13). A warm manamesh flake-check —
+    # the heaviest job class this box runs — peaks at ~1.9 GiB summed nix RSS (measured
+    # over five runs, 30 s sampling), so 3g holds >1 GiB of headroom for cold-volume
+    # runs while turning a future heavier job class into ONE red re-runnable job
+    # instead of a sunk box. Eyes open on the arithmetic: 5 x 3g = 15g EXCEEDS the
+    # ~14 GiB available — caps are limits, not reservations; measured co-occurrence of
+    # heavy checks is <=2, and zram (7.7g) + systemd-oomd back the tail. A job that
+    # hits the cap OOMs visibly in its trace; raise deliberately, with a measurement.
+    registrationFlags = [ "--docker-memory 3g" ];
   };
 in
 {
@@ -125,20 +139,22 @@ in
     # again; a broken runner still cannot block its own fix (this repo gates on msa2's
     # lane). If unstable proves unreliable, pivot to a pinned package then (ADR-0071).
     package = nixpkgs-unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.gitlab-runner;
-    # The Actions slots this was sized around are gone (2026-08-10, manamesh
-    # nixci-github-runner-retire), so the transition sizing's own instruction — "raise
-    # toward 4-5 when the Actions slots retire, not before" — is taken here. FOUR, the
-    # conservative end of that range, and it is the box's core count (measured: 4 cores,
-    # 15 GiB): 4 x ~2 GiB measured peak = ~8 GiB, well inside 15 with the zram floor,
-    # where 2 left six of the gate's eight lint jobs queueing behind each other.
-    #
-    # Why not 5+, since the forge gate's `lint` stage fans out EIGHT wide: the heavy job
-    # is `flake-check`, which sits ALONE in the `check` stage and so never contends with
-    # the lint fan-out — the lint jobs are eval/lint-shaped and cheap. Slots past the
-    # core count would buy queueing order, not throughput, on a box whose gate work is
-    # substitution-bound (ADR-0057). PSI and the job-queue wait are the witnesses if that
-    # stops being true; raise then, with a measurement, the way this line got its 4.
-    settings.concurrent = 4;
+    # FIVE, Daniel's sizing (2026-08-13, manamesh nixci-runner-concurrency): three
+    # concurrently open bot MRs (manamesh prConcurrentLimit 3) x one gate pipeline each
+    # + the renovate job itself + one spare. The previous paragraph here reasoned about
+    # an eight-wide lint fan-out — STALE since 2026-08-11: the manamesh gate is FULLY
+    # SERIAL now (one job per stage, ci/forge-gate.yml header), so a pipeline is a
+    # stream of 3-20 s jobs plus one flake-check, and what queued waves was never this
+    # global ceiling but mkGate's per-runner `limit` (see its comment). Measured before
+    # raising (2026-08-13, 4-day journal + 4 h of 30 s sampling): warm flake-check
+    # ~330-360 s at ~1.9 GiB peak nix RSS, box floor 11.8 GiB MemAvailable / zero swap /
+    # PSI-mem 0.32 max with three jobs live. 5 x 1.9 GiB ~= 9.5 GiB worst alignment on
+    # 15 GiB — and the per-job 3g cap in mkGate bounds the blast of anything heavier.
+    # One core fewer than slots is fine on substitution-bound work (overlapping heavy
+    # checks showed NO duration inflation vs solo). PSI and the job-queue wait stay the
+    # witnesses if that stops being true; raise then, with a measurement, the way this
+    # line got its 4 and now its 5.
+    settings.concurrent = 5;
     services = {
       # The one non-ephemeral entry (header: the child-7 decision). dockerDisableCache
       # still kills the runner's IMPLICIT cache volumes; this explicit /nix volume is
