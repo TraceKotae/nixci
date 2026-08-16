@@ -49,7 +49,7 @@ let
   # Multi-arch index digest, resolved from Docker Hub 2026-08-08 — the same pin
   # forgepi's .gitlab-ci.yml carries. Store is per-job ephemeral, so no host/daemon
   # version coupling exists; bump opportunistically.
-  gateImage = "docker.io/nixos/nix:2.35.1@sha256:377d4887aca98f0dfa12971c1ea6d6a625a435d8b610d4c95a436843da6fbfd1";
+  gateImage = "docker.io/nixos/nix:2.35.2@sha256:7a007c766426c1877758ddc5cb87a965ac131fc78c582ce0083d922d51ae945c";
 
   # forge-gate's persistent store volume — the child-7 decision (header). A NAMED
   # volume, never a host bind path: docker seeds a named volume from the image's own
