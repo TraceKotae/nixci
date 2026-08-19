@@ -74,6 +74,16 @@ in
 
   systemd.services.nixci-self-update = {
     description = "nixci self-update: pull main + nixos-rebuild switch on new rev";
+    # NEVER let the switch this unit runs stop the unit itself (manamesh's
+    # deploy-pull lesson, learned here the hard way 2026-08-19): a landing that
+    # moves the nixpkgs rev rehashes this unit's closure, so switch-to-configuration
+    # put nixci-self-update in its OWN stop list — the stop killed nixos-rebuild
+    # mid-switch, the transient switch-to-configuration process died (status=1)
+    # between the stop and start phases, and NetworkManager stayed DOWN until a
+    # power cycle (~55 min off the mesh, forge gates paused estate-wide). With
+    # restartIfChanged=false the running unit is left alone; the next timer tick
+    # simply executes the new definition.
+    restartIfChanged = false;
     # First act is `git fetch` against gitlab.manamesh.org over the MESH — that
     # needs netbird's rewritten resolv.conf answering, not just the network (the
     # forgepi ordering lesson: with Persistent=true a missed overnight elapse fires

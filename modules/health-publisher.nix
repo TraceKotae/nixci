@@ -190,7 +190,13 @@ in
     # gitlab-mirror #47 lesson, and this box switches itself every 15 min).
     timerConfig = {
       OnActiveSec = "5min";
-      OnUnitActiveSec = "1h";
+      # 5min (was 1h until 2026-08-19): this box is the forge gate runner — while
+      # it is dead, estate deploys are paused — and the hourly cadence gave the
+      # Gatus dead-man a ~2h leash, measured live when a wedged switch took the
+      # box off the mesh for ~55 min without a single red. Cadence now matches
+      # the estate hosts' publishers; the Gatus heartbeat tightens in lockstep
+      # (manamesh control/rpi5/gatus/config.yaml, hosts/nixci).
+      OnUnitActiveSec = "5min";
       RandomizedDelaySec = "2min";
     };
   };
