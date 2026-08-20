@@ -82,7 +82,7 @@ let
   # Gatus listens here on :8080 (--network=host). The `hosts -> frd_me_rpi5:8080` policy that
   # permits this already exists in manamesh's netbird/policies.tf, and nixci's setup key
   # auto-joins the `hosts` group, so no mesh change was needed to turn this on.
-  pi = "100.94.131.135";
+  pi = "100.94.182.150";
 
   # Push key is <group>_<name> — the endpoint is `nixci` in Gatus group `hosts`.
   endpoint = "hosts_nixci";
