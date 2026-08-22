@@ -117,12 +117,9 @@
   nix.settings.narinfo-cache-negative-ttl = 60;
 
   # CI churn writes into the store and GC is the only thing that ever shrinks it
-  # (msa2 ci-runner idiom). 30d keeps a month of rollback generations.
-  nix.gc = {
-    automatic = true;
-    dates = "weekly";
-    options = "--delete-older-than 30d";
-  };
+  # (msa2 ci-runner idiom). Weekly GC moved to modules/estate-gc.nix (manamesh
+  # ADR-0079): same 30 d horizon, plus the keep-2 floor, the receipt and the
+  # Gatus verdict — one clock fleet-wide (Mon 02:30).
 
   environment.systemPackages = with pkgs; [ git vim htop ];
 
