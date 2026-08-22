@@ -80,17 +80,16 @@ let
     # repo's CI file per ADR-0010. The "loosened deliberately, never by accident"
     # clause fired 2026-08-08 (manamesh forge-manamesh-gate port decisions, Daniel):
     # kestra/kestra carries the flow-validation gate (job-in-image — its pin is
-    # lockstep-asserted against app/kestra/compose.yaml by the job itself), and
-    # renovate/renovate is the platform=gitlab lane (dry-run during the soak, the
-    # real venue at manamesh's forge-train-and-bots). Still no socket, same egress
+    # lockstep-asserted against app/kestra/compose.yaml by the job itself). The
+    # renovate/renovate entries left 2026-08-22 with the pair lane's deletion (bots
+    # retired 2026-08-18, ADR-0073 — manamesh [[update-one-press]]'s remnant sweep):
+    # a fence narrows back when its venue dies. Still no socket, same egress
     # deny — the fence names image repos, never "any image".
     dockerAllowedImages = [
       "nixos/nix*"
       "docker.io/nixos/nix*"
       "kestra/kestra*"
       "docker.io/kestra/kestra*"
-      "renovate/renovate*"
-      "docker.io/renovate/renovate*"
     ];
     # Job containers ride dockerd's pinned PUBLIC resolvers (configuration.nix), so the
     # two mesh names are pinned here — sidecar peer IPs from `getent hosts` on this box,
@@ -134,14 +133,16 @@ in
     # outside GitLab's "runner major.minor should stay in sync" window (measured
     # 2026-08-10: nixos-26.05 = 18.11.3, unstable = 19.1.1). Unstable trails upstream by
     # about a minor, which is inside it. The version moves when flake.lock moves — the
-    # press-fired Renovate lane's lock-maintenance MRs automerge on this repo's own gate
-    # (renovate.json) — and the skew watcher on msa2 is the signal if it falls behind
+    # estate press's resolve moves it (manamesh [[update-one-press]]; it replaced the
+    # Renovate lock-maintenance lane, retired 2026-08-18) — and the skew watcher on
+    # msa2 is the signal if it falls behind
     # again; a broken runner still cannot block its own fix (this repo gates on msa2's
     # lane). If unstable proves unreliable, pivot to a pinned package then (ADR-0071).
     package = nixpkgs-unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.gitlab-runner;
-    # FIVE, Daniel's sizing (2026-08-13, manamesh nixci-runner-concurrency): three
-    # concurrently open bot MRs (manamesh prConcurrentLimit 3) x one gate pipeline each
-    # + the renovate job itself + one spare. The previous paragraph here reasoned about
+    # FIVE, Daniel's sizing (2026-08-13, manamesh nixci-runner-concurrency — bot-era
+    # arithmetic: three concurrent bot MRs x one gate each + the renovate job + one
+    # spare; kept unchanged at the bots' 2026-08-18 retirement — the press gates at
+    # most two MRs here concurrently, well inside it). The previous paragraph here reasoned about
     # an eight-wide lint fan-out — STALE since 2026-08-11: the manamesh gate is FULLY
     # SERIAL now (one job per stage, ci/forge-gate.yml header), so a pipeline is a
     # stream of 3-20 s jobs plus one flake-check, and what queued waves was never this

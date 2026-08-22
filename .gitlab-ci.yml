@@ -14,10 +14,10 @@
 # template's lesson: a gate that silently skips its one load-bearing eval is the
 # failure class forgepi actually hit; explicit beats incidental).
 #
-# Image pinned by digest (ADR-0010), tended by the press-fired Renovate lane since
-# manamesh ADR-0071 — grouped with modules/forge-runners.nix's copy into one MR;
-# minors/patches/digests automerge on this very gate going green (proof-by-use:
-# this job runs inside the new image). The dark window is closed.
+# Image pinned by digest (ADR-0010), moved by deliberate MR since the bots retired
+# (ADR-0073, 2026-08-18; renovate.json deleted 2026-08-22 — manamesh
+# [[update-one-press]]'s remnant sweep). Keep it grouped with
+# modules/forge-runners.nix's copy — the two lines move together.
 
 flake-check:
   image: nixos/nix:2.35.2@sha256:7a007c766426c1877758ddc5cb87a965ac131fc78c582ce0083d922d51ae945c
