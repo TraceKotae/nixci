@@ -107,15 +107,20 @@ let
     # wait traced to both slots busy (one flake-check + one other). Match the global
     # ceiling so `concurrent` alone governs.
     limit = 5;
-    # Per-job memory ceiling (Daniel's 3g, 2026-08-13). A warm manamesh flake-check —
-    # the heaviest job class this box runs — peaks at ~1.9 GiB summed nix RSS (measured
-    # over five runs, 30 s sampling), so 3g holds >1 GiB of headroom for cold-volume
-    # runs while turning a future heavier job class into ONE red re-runnable job
-    # instead of a sunk box. Eyes open on the arithmetic: 5 x 3g = 15g EXCEEDS the
+    # Per-job memory ceiling (Daniel's 3g, 2026-08-13; RAISED to 5g 2026-09-01 with a
+    # measurement, exactly as the previous sizing prescribed). The heavier job class
+    # arrived: manamesh's flake-check now BUILDS craig's store image pre-merge
+    # (manamesh !556, [[service-shape-migrate-craig]] — the estate's first in-gate
+    # node-monorepo build), and its `next build` step peaks at 1.53 GiB as ONE process
+    # (`time -v`, 2026-09-01) on top of the job's ~1.9 GiB warm eval baseline —
+    # ~3.5 GiB summed demand; the 3g cap killed it at 137, red and re-runnable, as
+    # designed. 5g holds ~1.4 GiB of headroom over the new class (the old sizing's
+    # ratio). Eyes open on the arithmetic, updated: 5 x 5g = 25g far EXCEEDS the
     # ~14 GiB available — caps are limits, not reservations; measured co-occurrence of
-    # heavy checks is <=2, and zram (7.7g) + systemd-oomd back the tail. A job that
-    # hits the cap OOMs visibly in its trace; raise deliberately, with a measurement.
-    registrationFlags = [ "--docker-memory 3g" ];
+    # heavy checks is <=2 (2 x 5g fits), and zram (7.7g) + systemd-oomd back the tail.
+    # A job that hits the cap OOMs visibly in its trace; raise deliberately, with a
+    # measurement — this line's own history is the procedure.
+    registrationFlags = [ "--docker-memory 5g" ];
   };
 in
 {
