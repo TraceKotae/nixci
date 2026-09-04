@@ -83,7 +83,7 @@ let
   # run (the task's Log has the number). Reset lever, unchanged: stop the runner, rm, start.
   gateNixVolume = "forge-gate-nix";
 
-  mkGate = envSecret: {
+  mkGate = envSecret: limit: {
     authenticationTokenConfigFile = config.sops.secrets.${envSecret}.path;
     executor = "docker";
     dockerImage = gateImage;
@@ -122,9 +122,12 @@ let
     # limit is the knob that actually binds — measured 2026-08-13 (manamesh
     # nixci-runner-concurrency): with concurrent=4 live for two days, the daemon never
     # held more than 2 forge jobs because THIS cap sat at 2; every multi-minute gate
-    # wait traced to both slots busy (one flake-check + one other). Match the global
-    # ceiling so `concurrent` alone governs.
-    limit = 5;
+    # wait traced to both slots busy (one flake-check + one other). Since 2026-09-04
+    # (Daniel's resizing, below at `concurrent`) the entry's limit is the global width
+    # for forge-gate and ONE for forgepi-gate: the forge instance carries every
+    # architecture gate, the forgepi entry one repo's, and the memory arithmetic wants
+    # at most two job containers on the box at once.
+    limit = limit;
     # Per-job memory ceiling (Daniel's 3g, 2026-08-13; RAISED to 5g 2026-09-01 with a
     # measurement, exactly as the previous sizing prescribed). The heavier job class
     # arrived: manamesh's flake-check now BUILDS craig's store image pre-merge
@@ -138,18 +141,27 @@ let
     # heavy checks is <=2 (2 x 5g fits), and zram (7.7g) + systemd-oomd back the tail.
     # A job that hits the cap OOMs visibly in its trace; raise deliberately, with a
     # measurement — this line's own history is the procedure.
-    # RAISED to 8g 2026-09-04 with a measurement (manamesh [[gate-image-nix-cache]]): the
-    # first COLD run of manamesh's flake-check on the fresh `forge-gate-nix` volume — every
-    # path of the three toplevels' closure union missing — was OOM-killed at 5g after 28 min
-    # with 28 GB fetched: the kernel's record names the `nix` process itself at
-    # anon-rss 4.92 GB (its retry read 4.59 GiB three minutes in), not a build child. A
-    # warm run peaks ~1.9 GiB; the difference is realisation state that scales with the
-    # number of MISSING paths (tens of thousands on a cold store), so the cold class is the
-    # heaviest job this box runs and it grows with the estate. 8g holds ~3 GiB over the
-    # measured kill. Arithmetic, updated: 5 x 8g far exceeds the ~14 GiB available — caps
-    # are limits, not reservations; measured co-occurrence of heavy checks is <=2, and a
-    # cold run is a deliberate event (a wiped or renamed volume), never the press's path.
-    registrationFlags = [ "--docker-memory 8g" ];
+    # RAISED to 8g and then 12g on 2026-09-04, with a measurement each time (manamesh
+    # [[gate-image-nix-cache]], then Daniel's resizing of the whole runner — see
+    # `concurrent` below). The first COLD run of manamesh's flake-check on the fresh
+    # `forge-gate-nix` volume — every path of the three toplevels' closure union missing —
+    # was OOM-killed at 5g after 28 min with 28 GB fetched: the kernel's record names the
+    # `nix` process itself at anon-rss 4.92 GB, not a build child; under 8g the run that
+    # finished read 6.45 GiB after 355 builds and 7.21 GiB after 829, ~3 MB per derivation
+    # realised on top of an evaluation baseline that is NOT the 1.9 GiB the paragraph
+    # above measured on 08-13 — the twelve lane-1 containers landed since, each an inner
+    # NixOS evaluation inside the same process (samples during a warm run read
+    # 0.55–2.41 GiB across concurrent jobs, not a clean baseline; manamesh
+    # [[gate-realisation-memory]] measures it and reshapes the gate so one process never
+    # holds the whole estate). 12g is the interim: the width above is TWO, so one cold or
+    # big-bump flake-check at the cap beside one warm or eval-only job (<= ~4.6 GB) is
+    # ~16.6 GB against 16 GB RAM + 7.7g zram; two heavy jobs at once are both warm in
+    # practice (an MR's gate beside a main push's), and two cold runs at once is a case
+    # neither the one-in-flight rule nor the press's shape produces. Caps are limits, not
+    # reservations. A job that hits the cap OOMs visibly in its trace, red and
+    # re-runnable; raise deliberately, with a measurement — this line's own history is
+    # the procedure.
+    registrationFlags = [ "--docker-memory 12g" ];
   };
 in
 {
@@ -181,10 +193,18 @@ in
     # again; a broken runner still cannot block its own fix (this repo gates on msa2's
     # lane). If unstable proves unreliable, pivot to a pinned package then (ADR-0071).
     package = nixpkgs-unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.gitlab-runner;
-    # FIVE, Daniel's sizing (2026-08-13, manamesh nixci-runner-concurrency — bot-era
-    # arithmetic: three concurrent bot MRs x one gate each + the renovate job + one
-    # spare; kept unchanged at the bots' 2026-08-18 retirement — the press gates at
-    # most two MRs here concurrently, well inside it). The previous paragraph here reasoned about
+    # TWO since 2026-09-04 (Daniel: "the 5 GB cap comes from a renovate area" — fewer,
+    # bigger jobs). FIVE was the bot-era sizing (2026-08-13, manamesh
+    # nixci-runner-concurrency — three concurrent bot MRs x one gate each + the renovate
+    # job + one spare; kept unchanged at the bots' 2026-08-18 retirement), and the small
+    # per-job caps followed from that width. What the box serves now is the press (at
+    # 3-gate: manamesh's pipeline plus four eval-only sibling gates) and hand MRs, and the
+    # heaviest job it runs — manamesh's flake-check on a cold volume or a big nixpkgs bump
+    # — needs most of the RAM by itself (the cap's comment in mkGate). Two slots keep a
+    # light job (a lint, a sibling eval) flowing beside the heavy one; the manamesh gate's
+    # ten parallel jobs now run in five waves instead of two (~1-2 min more per pipeline)
+    # and the press's gate phase in ~8-10 min instead of ~3, inside its 45-minute bound.
+    # The paragraph that follows is the 08-13 record. It reasoned about
     # an eight-wide lint fan-out — STALE since 2026-08-11: the manamesh gate is FULLY
     # SERIAL now (one job per stage, ci/forge-gate.yml header), so a pipeline is a
     # stream of 3-20 s jobs plus one flake-check, and what queued waves was never this
@@ -196,17 +216,17 @@ in
     # One core fewer than slots is fine on substitution-bound work (overlapping heavy
     # checks showed NO duration inflation vs solo). PSI and the job-queue wait stay the
     # witnesses if that stops being true; raise then, with a measurement, the way this
-    # line got its 4 and now its 5.
-    settings.concurrent = 5;
+    # line got its 4, then its 5 — and its 2, with the cold run's numbers.
+    settings.concurrent = 2;
     services = {
       # The one non-ephemeral entry (header: the child-7 decision, on the addendum's
       # terms). dockerDisableCache still kills the runner's IMPLICIT cache volumes; this
       # explicit /nix volume is the single deliberate exception to "no state between runs"
       # on this box — a cache only, never a failure mode (modules/forge-gate-nix-gc.nix).
-      forge-gate = mkGate "forge-runner-env" // {
+      forge-gate = mkGate "forge-runner-env" 2 // {
         dockerVolumes = [ "${gateNixVolume}:/nix" ];
       };
-      forgepi-gate = mkGate "forgepi-runner-env";
+      forgepi-gate = mkGate "forgepi-runner-env" 1;
     };
   };
 

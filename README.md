@@ -108,8 +108,11 @@ forge-gate:nix`), deferring while any `runner-*` container is live. The receipt 
 unit on `hosts_nixci`, and the publisher reds `gate-gc-timer-*` / `gate-gc-overdue` (eight
 days) for a collector that stopped firing. Reset lever: `docker volume rm` with the runner
 stopped, priced at one cold run — and a cold run is the box's heaviest job class: nix's
-own realisation state scales with the number of missing paths (measured 2026-09-04:
-4.9 GB anonymous memory, the reason the per-job cap is 8g).
+own realisation state scales with the number of missing paths (measured 2026-09-04: killed
+at 5g with 4.9 GB anonymous memory, 7.2 GiB after 829 builds under 8g). The runner is
+sized for that since the same day (Daniel): two slots and a 12g per-job cap — fewer,
+bigger jobs — instead of the bot era's five slots and small caps; `forge-runners.nix`
+carries the arithmetic.
 
 ## Install (from NixMain)
 
