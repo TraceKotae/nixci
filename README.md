@@ -93,8 +93,10 @@ comes from the gated repo's own nixpkgs (`nix shell --inputs-from .`), git inclu
 nix version is this repo's `flake.lock` and moves on every estate press; the gated repos
 name no image at all (a job that names none gets the runner's default).
 
-**The volume is a cache, and the roots say what stays warm.** `forge-gate-nix-*` is a
-docker named volume mounted over `/nix` for every forge-gate job. Docker seeds an *empty*
+**The volume is a cache, and the roots say what stays warm.** `forge-gate-nix` is a
+docker named volume mounted over `/nix` for every forge-gate job (unkeyed since
+2026-09-04 — the three pin-keyed volumes before it were snapshots of a job image and
+were deleted once). Docker seeds an *empty*
 named volume from the image's own `/nix`, so `forge-gate-nix-volume.service` creates it
 and makes it non-empty (`/nix/var/nix/gcroots/gate`) before the runner takes a job — no
 image can snapshot itself into it. manamesh's `flake-check` links the three host toplevels

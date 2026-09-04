@@ -72,15 +72,16 @@ let
   gateImage = "${gateImageDrv.imageName}:${gateImageDrv.imageTag}";
 
   # forge-gate's persistent /nix cache (the header's child-7 decision, on its new terms —
-  # modules/forge-gate-nix-gc.nix). A NAMED volume, never a host bind path (an empty bind
-  # over /nix would shadow nothing now, but a named volume is the runner's own idiom and the
-  # GC module addresses it by name). ⚠ STILL THE SEEDED VOLUME on purpose: manamesh and the
-  # three Pi repos pin nixos/nix:2.34.8 in their CI files today and need its 2.34.8 seed
-  # until each drops its image line (the session's next landings); the swap to the unkeyed
-  # `forge-gate-nix` — created non-empty by forge-gate-nix-volume.service, so no image can
-  # ever seed it — is the session's last nixci MR, together with `nixos/nix*` leaving the
-  # image fence below.
-  gateNixVolume = "forge-gate-nix-2.35.2";
+  # modules/forge-gate-nix-gc.nix). A NAMED volume, never a host bind path (a named volume
+  # is the runner's own idiom and the GC module addresses it by name). UNKEYED since
+  # 2026-09-04: the name no longer carries a nix version because the job image keeps
+  # nothing under /nix and the volume is only a cache — forge-gate-nix-volume.service
+  # creates it and makes it non-empty before the runner starts, so no image can ever seed
+  # it. The three pin-keyed volumes it replaced (2.34.8 / 2.35.1 / 2.35.2 — the last one
+  # the seeded 98 GB snapshot every gated repo's pinned job relied on until each dropped
+  # its image line the same day) were `docker volume rm`'d by hand once, priced at one cold
+  # run (the task's Log has the number). Reset lever, unchanged: stop the runner, rm, start.
+  gateNixVolume = "forge-gate-nix";
 
   mkGate = envSecret: {
     authenticationTokenConfigFile = config.sops.secrets.${envSecret}.path;
@@ -98,13 +99,13 @@ let
     # a fence narrows back when its venue dies. Still no socket, same egress
     # deny — the fence names image repos, never "any image".
     dockerAllowedImages = [
-      # The box's own build (the default image; a job may name it too). nixos/nix* stays
-      # admitted only until every gated repo has dropped its pinned image line — then a
-      # pinned nixos/nix job is refused BY NAME here, the fence's job, instead of dying at
-      # the shell probe under a volume that hides its store.
+      # The box's own build (the default image; a job may name it too). nixos/nix* is NOT
+      # admitted since 2026-09-04, once every gated repo had dropped its pinned image line
+      # (manamesh, wallpi, watchpi, buildpi, forgepi): a job that types that pin again is
+      # refused BY NAME here — the fence's job — instead of dying at the shell probe under
+      # a volume that hides its store. The two versions of one image the fence used to
+      # admit are the two homes this session closed.
       "forge-gate*"
-      "nixos/nix*"
-      "docker.io/nixos/nix*"
       "kestra/kestra*"
       "docker.io/kestra/kestra*"
     ];
