@@ -107,7 +107,9 @@ forge-gate:nix`), deferring while any `runner-*` container is live. The receipt 
 `/var/lib/forge-gate-nix-gc/receipt.json`; there is no Gatus row — a failed run is a failed
 unit on `hosts_nixci`, and the publisher reds `gate-gc-timer-*` / `gate-gc-overdue` (eight
 days) for a collector that stopped firing. Reset lever: `docker volume rm` with the runner
-stopped, priced at one cold run.
+stopped, priced at one cold run — and a cold run is the box's heaviest job class: nix's
+own realisation state scales with the number of missing paths (measured 2026-09-04:
+4.9 GB anonymous memory, the reason the per-job cap is 8g).
 
 ## Install (from NixMain)
 

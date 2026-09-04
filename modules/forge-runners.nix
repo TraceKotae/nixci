@@ -138,7 +138,18 @@ let
     # heavy checks is <=2 (2 x 5g fits), and zram (7.7g) + systemd-oomd back the tail.
     # A job that hits the cap OOMs visibly in its trace; raise deliberately, with a
     # measurement — this line's own history is the procedure.
-    registrationFlags = [ "--docker-memory 5g" ];
+    # RAISED to 8g 2026-09-04 with a measurement (manamesh [[gate-image-nix-cache]]): the
+    # first COLD run of manamesh's flake-check on the fresh `forge-gate-nix` volume — every
+    # path of the three toplevels' closure union missing — was OOM-killed at 5g after 28 min
+    # with 28 GB fetched: the kernel's record names the `nix` process itself at
+    # anon-rss 4.92 GB (its retry read 4.59 GiB three minutes in), not a build child. A
+    # warm run peaks ~1.9 GiB; the difference is realisation state that scales with the
+    # number of MISSING paths (tens of thousands on a cold store), so the cold class is the
+    # heaviest job this box runs and it grows with the estate. 8g holds ~3 GiB over the
+    # measured kill. Arithmetic, updated: 5 x 8g far exceeds the ~14 GiB available — caps
+    # are limits, not reservations; measured co-occurrence of heavy checks is <=2, and a
+    # cold run is a deliberate event (a wiped or renamed volume), never the press's path.
+    registrationFlags = [ "--docker-memory 8g" ];
   };
 in
 {
