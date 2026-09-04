@@ -37,10 +37,13 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `hardware-configuration.nix` | Hand-authored from a live audit (Alder Lake-N AHCI, r8169 GbE, UEFI). |
 | `disko.nix` | Wipes the SATA SSD: 1 GiB ESP + ext4 root. Stateless box — nothing to back up. |
 | `.gitlab-ci.yml` | The gate: `flake check` + explicit toplevel eval, UNTAGGED on msa2's `manamesh-ci` lane — never this box's own runner. |
-| `modules/forge-runners.nix` | The two GitLab gate runner entries (forge instance runner + msa2's `nix`-tagged lane) — docker executor, never shell. |
-| `modules/health-publisher.nix` | Hourly dead-man's-switch push to Gatus: disk, failed units, `gitlab-runner` active, and the forge registration via `runners/verify`. |
+| `modules/forge-runners.nix` | The two GitLab gate runner entries (forge instance runner + msa2's `nix`-tagged lane) — docker executor, never shell; both default to the box's own job image. |
+| `modules/gate-image.nix` | The gate's JOB IMAGE as a nix build of this repo's nixpkgs: static busybox, bash and nix copied outside `/nix`, no store layers, fixed tag `forge-gate:nix` (manamesh [[gate-image-nix-cache]]). |
+| `modules/ci-images.nix` | The loader: docker-loads the job image onto this box's daemon at every converge under its fixed tag (manamesh's `hosts/msa2/ci-images.nix` mold, same option and unit names). |
+| `modules/forge-gate-nix-gc.nix` | The forge-gate runner's `/nix` cache volume: created non-empty by the box (never image-seeded), a root per manamesh pipeline, `nix-collect-garbage` weekly through the loaded image; one JSON receipt. |
+| `modules/health-publisher.nix` | Dead-man's-switch push to Gatus every 5 min: disk, failed units, `gitlab-runner` active, the forge registration via `runners/verify`, and the gate cache collector's timer + receipt age. |
 | `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` from msa2's GitLab (read-only deploy token over the mesh) + `nixos-rebuild switch` on new rev. |
-| `modules/estate-gc.nix` | Weekly GC, Mon 02:30 (manamesh ADR-0079): generations 30d + keep-2 floor, store GC, receipt + Gatus `gc_nixci-gc` verdict. No docker phase (job images are re-pullable cache). |
+| `modules/estate-gc.nix` | Weekly GC, Mon 02:30 (manamesh ADR-0079): generations 30d + keep-2 floor, store GC, receipt + Gatus `gc_nixci-gc` verdict; the docker phase on since 2026-09-04 (the loaded job image is the keep-set, pulled job images ride the 90 d belt). |
 | `secrets/nixci.yaml` | sops ciphertext: NetBird setup key + Wi-Fi PSK env. (`github-runner-pat` and the retired `nixci-deploy-key` were swept out 2026-08-10.) |
 | `secrets/gitlab.yaml` | sops ciphertext: the self-update deploy-token pair (username + secret). |
 | `secrets/forge-runners.yaml` | sops ciphertext: the two GitLab runner auth-token env files. |
@@ -69,6 +72,40 @@ to four GitLab jobs — accepted, re-run them.
 Secret rotation: edit the sops file with the admin recipients in `.sops.yaml`,
 merge — the timer delivers it. Plaintext staging only ever in the session
 scratchpad, never in this checkout (Nextcloud-synced tree).
+
+## The gate's job image and its cache (2026-09-04)
+
+Two design notes, recorded here because both are new to the estate (manamesh
+[[gate-image-nix-cache]], the task's Log has the measurements):
+
+**Static nix in a container, outside `/nix`.** Every forge gate job runs in
+`forge-gate:nix`, built by `modules/gate-image.nix` from this repo's nixpkgs and
+docker-loaded at every converge. The image is a root layer only: a static busybox, a static
+bash and a static nix are *copied* into `/bin` (the real binaries — `nixStatic`'s own
+`bin/` is links into its component package, and a link into the store would dangle), the
+CA bundle is a real file under `/etc/ssl/certs`, and `/etc/nix/nix.conf` keeps the
+official image's contract (`sandbox = false`, `build-users-group = nixbld`, 32 build users).
+Nothing in the image resolves into `/nix/store`, so a volume mounted over `/nix` can never
+hide a piece the job needs — the failure that held the estate press's gate-image line
+(`shell not found`, 2026-09-04: gitlab-runner's shell probe found no real `/bin/bash` or
+`/bin/sh` under a volume seeded from an older image). Every tool a job needs beyond a shell
+comes from the gated repo's own nixpkgs (`nix shell --inputs-from .`), git included. The
+nix version is this repo's `flake.lock` and moves on every estate press; the gated repos
+name no image at all (a job that names none gets the runner's default).
+
+**The volume is a cache, and the roots say what stays warm.** `forge-gate-nix-*` is a
+docker named volume mounted over `/nix` for every forge-gate job. Docker seeds an *empty*
+named volume from the image's own `/nix`, so `forge-gate-nix-volume.service` creates it
+and makes it non-empty (`/nix/var/nix/gcroots/gate`) before the runner takes a job — no
+image can snapshot itself into it. manamesh's `flake-check` links the three host toplevels
+it built under `/nix/var/nix/gcroots/gate/<sha>/<host>`; `forge-gate-nix-gc.timer` (Mon
+02:30, after the estate GC) keeps the newest six pipeline root dirs and runs
+`nix-collect-garbage` *through the loaded image* (`docker run --rm -v <volume>:/nix
+forge-gate:nix`), deferring while any `runner-*` container is live. The receipt is
+`/var/lib/forge-gate-nix-gc/receipt.json`; there is no Gatus row — a failed run is a failed
+unit on `hosts_nixci`, and the publisher reds `gate-gc-timer-*` / `gate-gc-overdue` (eight
+days) for a collector that stopped firing. Reset lever: `docker volume rm` with the runner
+stopped, priced at one cold run.
 
 ## Install (from NixMain)
 

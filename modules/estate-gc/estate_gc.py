@@ -10,7 +10,10 @@ both, one clock for every host (Mon 02:30, Persistent):
     newest 2 of its profile — current + one back always survive (Daniel's
     floor, 2026-08-22); everything else goes, then `nix-store --gc`;
   * a docker IMAGE is kept while any RETAINED generation can ask for it — the
-    rendered <NAME>_IMAGE env of a pod unit (store-loaded, ADR-0075) or a
+    rendered <NAME>_IMAGE env of a pod unit (store-loaded, ADR-0075) or of the
+    CI images loader unit (hosts/msa2/ci-images.nix, 2026-09-03 — its images
+    have no container between jobs and a 1970 creation date, so this walk is
+    all that stands between them and the belt), or a
     literal compose `image:` pin (sidecars + unmigrated residue) — or an
     existing container uses it, or it was tagged/loaded less than 90 days ago.
     The keep-set is DERIVED from the surviving generations, so "the prune can
@@ -311,8 +314,20 @@ def system_roots() -> list[str]:
     return list(seen.values())
 
 
+# The units whose rendered Environment= carries `<NAME>_IMAGE=name:tag` lines: every
+# pod unit (modules/service-pod.nix) and the CI tool images' loader
+# (hosts/msa2/ci-images.nix), which renders the same lines for exactly this walk.
+CI_IMAGES_UNIT = "manamesh-ci-images.service"
+
+
+def is_image_unit(name: str) -> bool:
+    return name == CI_IMAGES_UNIT or (
+        name.startswith("manamesh-pod-") and name.endswith(".service"))
+
+
 def collect_keep_refs(roots: list[str]) -> tuple[set[str], int]:
-    """(pin match-keys, pod units seen) across every retained generation."""
+    """(pin match-keys, image-declaring units seen — pod units and the CI images
+    loader) across every retained generation."""
     refs: set[str] = set()
     units = 0
     compose_files: set[str] = set()
@@ -323,7 +338,7 @@ def collect_keep_refs(roots: list[str]) -> tuple[set[str], int]:
         except OSError:
             continue
         for name in names:
-            if not (name.startswith("manamesh-pod-") and name.endswith(".service")):
+            if not is_image_unit(name):
                 continue
             try:
                 text = open(os.path.join(unit_dir, name)).read()

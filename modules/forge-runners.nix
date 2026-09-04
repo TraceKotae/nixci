@@ -44,31 +44,43 @@
 # RECORD (minted in the UI: tag `nix`, untagged off, protected off); the sops env
 # files carry CI_SERVER_URL + CI_SERVER_TOKEN. Tokens rotate by re-mint + sops edit +
 # merge.
+#
+# ADDENDUM 2026-09-04 (manamesh [[gate-image-nix-cache]], session 35 of
+# [[estate-nix-native]]) — THE IMAGE IS THIS BOX'S OWN BUILD, AND THE VOLUME IS ONLY A
+# CACHE. The two paragraphs above stay as the record of what was decided; two of their
+# premises are retired, both measured the morning the estate press first moved the gate
+# image (nixos/nix 2.34.8 -> 2.35.2):
+#   * "digest-pinned image, bump opportunistically" — the pin lived in TWO homes (this file
+#     and every gated repo's CI file) and had drifted 19 days without anyone seeing it;
+#   * "the name is DERIVED from the pin because the profile lives inside the volume" — the
+#     volume was a SNAPSHOT of the first image that mounted it (docker seeds an empty named
+#     volume from the image's own /nix), so the moved image's /bin/sh dangled under it and
+#     eleven manamesh gate jobs died at the runner's own shell probe with `shell not found`.
+# Now the default job image is `forge-gate:nix` — modules/gate-image.nix, static tools
+# copied OUTSIDE /nix, no store layers, its nix THIS repo's nixpkgs, docker-loaded by
+# modules/ci-images.nix at every converge — so the volume can never hide it, and the volume
+# (modules/forge-gate-nix-gc.nix) is created non-empty by the box, rooted per pipeline by
+# manamesh's flake-check and collected weekly. A job that names no `image:` gets the box's
+# build; that is every architecture gate since 2026-09-04. The estate press moves this
+# box's flake.lock, so the gate's nix version now moves on every press and is named in the
+# receipt's `siblings:` clause — one home, moved by the machinery.
 let
-  # The default job image (jobs may pin their own, within allowed_images below).
-  # Multi-arch index digest, resolved from Docker Hub 2026-08-08 — the same pin
-  # forgepi's .gitlab-ci.yml carries. Store is per-job ephemeral, so no host/daemon
-  # version coupling exists; bump opportunistically.
-  gateImage = "docker.io/nixos/nix:2.35.2@sha256:7a007c766426c1877758ddc5cb87a965ac131fc78c582ce0083d922d51ae945c";
+  # The default job image: this box's own build, loaded under a FIXED tag (header addendum;
+  # modules/gate-image.nix is the recipe, modules/ci-images.nix the loader). One value, read
+  # by the runner entries, the loader and the cache module — never spelled twice.
+  gateImageDrv = import ./gate-image.nix { inherit pkgs lib; };
+  gateImage = "${gateImageDrv.imageName}:${gateImageDrv.imageTag}";
 
-  # forge-gate's persistent store volume — the child-7 decision (header). A NAMED
-  # volume, never a host bind path: docker seeds a named volume from the image's own
-  # /nix on first use, where an empty bind mount at /nix would SHADOW it — the same
-  # breakage class the store-mount paragraph above records, from the other side. The
-  # name is DERIVED from the gateImage pin because /nix/var/nix/profiles lives INSIDE
-  # the volume: unkeyed, a pin bump would keep running the PREVIOUS nix out of the
-  # volume — silently, the digest no longer meaning what it says. Keyed, a bump
-  # starts a fresh volume: one cold seed run, and the orphaned old volume is
-  # `docker volume rm` fodder on the box. That reset is also the GC policy
-  # (upstream nix releases ~6-weekly; expect ~10-25 GB between resets on the 512 GB
-  # root — wipe any time, the cost is one cold run). Trust note, eyes open: gate
-  # jobs can now write store state that later jobs REUSE — plain nix, no daemon
-  # verification. Accepted inside ADR-0057's trust domain (what reaches the gate is
-  # our own commits and bot bumps; the socket stays out either way). Concurrent
-  # jobs share the store safely — nix's local store takes its own big-lock +
-  # per-path locks across processes; contention slows, never corrupts.
-  gateImageVersion = lib.head (lib.splitString "@" (lib.elemAt (lib.splitString ":" gateImage) 1));
-  gateNixVolume = "forge-gate-nix-${gateImageVersion}";
+  # forge-gate's persistent /nix cache (the header's child-7 decision, on its new terms —
+  # modules/forge-gate-nix-gc.nix). A NAMED volume, never a host bind path (an empty bind
+  # over /nix would shadow nothing now, but a named volume is the runner's own idiom and the
+  # GC module addresses it by name). ⚠ STILL THE SEEDED VOLUME on purpose: manamesh and the
+  # three Pi repos pin nixos/nix:2.34.8 in their CI files today and need its 2.34.8 seed
+  # until each drops its image line (the session's next landings); the swap to the unkeyed
+  # `forge-gate-nix` — created non-empty by forge-gate-nix-volume.service, so no image can
+  # ever seed it — is the session's last nixci MR, together with `nixos/nix*` leaving the
+  # image fence below.
+  gateNixVolume = "forge-gate-nix-2.35.2";
 
   mkGate = envSecret: {
     authenticationTokenConfigFile = config.sops.secrets.${envSecret}.path;
@@ -86,6 +98,11 @@ let
     # a fence narrows back when its venue dies. Still no socket, same egress
     # deny — the fence names image repos, never "any image".
     dockerAllowedImages = [
+      # The box's own build (the default image; a job may name it too). nixos/nix* stays
+      # admitted only until every gated repo has dropped its pinned image line — then a
+      # pinned nixos/nix job is refused BY NAME here, the fence's job, instead of dying at
+      # the shell probe under a volume that hides its store.
+      "forge-gate*"
       "nixos/nix*"
       "docker.io/nixos/nix*"
       "kestra/kestra*"
@@ -124,6 +141,14 @@ let
   };
 in
 {
+  # The image the entries below default to, loaded at every converge (modules/ci-images.nix),
+  # and the cache volume's owner (modules/forge-gate-nix-gc.nix) — both read the one value.
+  manamesh.ciImages = [ gateImageDrv ];
+  manamesh.forgeGateCache = {
+    volume = gateNixVolume;
+    image = gateImage;
+  };
+
   sops.secrets.forge-runner-env = {
     sopsFile = ../secrets/forge-runners.yaml;
   };
@@ -162,9 +187,10 @@ in
     # line got its 4 and now its 5.
     settings.concurrent = 5;
     services = {
-      # The one non-ephemeral entry (header: the child-7 decision). dockerDisableCache
-      # still kills the runner's IMPLICIT cache volumes; this explicit /nix volume is
-      # the single deliberate exception to "no state between runs" on this box.
+      # The one non-ephemeral entry (header: the child-7 decision, on the addendum's
+      # terms). dockerDisableCache still kills the runner's IMPLICIT cache volumes; this
+      # explicit /nix volume is the single deliberate exception to "no state between runs"
+      # on this box — a cache only, never a failure mode (modules/forge-gate-nix-gc.nix).
       forge-gate = mkGate "forge-runner-env" // {
         dockerVolumes = [ "${gateNixVolume}:/nix" ];
       };

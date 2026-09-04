@@ -59,6 +59,12 @@
         # Weekly GC: estate mechanism, local 30d horizon (manamesh ADR-0079).
         ./modules/estate-gc.nix
 
+        # The gate runner's job image, a nix build of this box's nixpkgs, docker-loaded at
+        # every converge; and its /nix cache volume — created non-empty by the box and
+        # collected weekly (manamesh [[gate-image-nix-cache]], 2026-09-04).
+        ./modules/ci-images.nix
+        ./modules/forge-gate-nix-gc.nix
+
         # Stamp the running config's git revision so self-update's cheap check can compare
         # `git rev-parse HEAD` against `nixos-version --json .configurationRevision`.
         ({ self, ... }: {

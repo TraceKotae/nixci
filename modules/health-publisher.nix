@@ -173,6 +173,24 @@ in
         esac
       fi
 
+      # --- the gate cache's collector (modules/forge-gate-nix-gc.nix) -------------------
+      # No Gatus row of its own (Daniel, 2026-09-04): a FAILED run is a failed unit and is
+      # already in the count above; what nothing else would catch is a timer that stops
+      # firing (a dead timer frees nothing and reds nothing) and a run that never wrote a
+      # receipt again — so read the timer's state and the receipt's age here. Eight days:
+      # the weekly cadence plus a day, the ADR-0079 overdue rule. Every read guarded — the
+      # rule at the top of this script.
+      gt=$(systemctl is-active forge-gate-nix-gc.timer) || gt="''${gt:-unknown}"
+      [ "''${gt:-unknown}" != "active" ] && err="''${err}gate-gc-timer-''${gt:-unknown},"
+      gr_receipt=/var/lib/forge-gate-nix-gc/receipt.json
+      if [ -f "$gr_receipt" ]; then
+        gmt=$(stat -c %Y "$gr_receipt") || gmt=""
+        gnow=$(date +%s) || gnow=""
+        if [ -n "''${gmt:-}" ] && [ -n "''${gnow:-}" ] && [ $((gnow - gmt)) -gt $((8 * 86400)) ]; then
+          err="''${err}gate-gc-overdue,"
+        fi
+      fi
+
       if [ -z "$err" ]; then ok=true; else ok=false; fi
 
       tok="$(cat ${config.sops.secrets.gatus-push-token.path})" || tok=""

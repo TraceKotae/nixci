@@ -11,19 +11,29 @@
 # **30 d** — CI churn is why GC exists here at all (the old block's words),
 # and a month of rollback generations was the measured-enough call.
 #
-# NO docker phase: this box's docker store holds only the runner's re-pullable
-# JOB images (the pinned nixos/nix gate image and friends) — no pod units, so
-# the keep-set the docker phase derives from would be empty and the phase
-# would hold. Cache, not state; out of scope on purpose.
+# THE DOCKER PHASE IS ON since 2026-09-04 (manamesh [[gate-image-nix-cache]]): the gate
+# runner's job image is a nix build this box loads under a fixed tag at every converge
+# (modules/ci-images.nix renders `FORGE_GATE_IMAGE=forge-gate:nix` on
+# manamesh-ci-images.service — the unit the script's keep-set walk reads by name, as on
+# msa2), so the keep-set is no longer empty and ADR-0079's 90 d belt applies here too:
+# the loaded image is kept by reference, the runner's pulled job images (kestra's
+# validation image by digest, the runner helper) ride the belt and re-pull when a job
+# needs them, and the dead ones — measured 2026-09-04: six old kestras and nine renovates,
+# ~60 GB — leave as they cross 90 days. The volume the gate mounts over /nix is NOT this
+# phase's business (volumes are never pruned, ADR-0079): modules/forge-gate-nix-gc.nix
+# collects INSIDE it. Before this the phase was off because nothing here declared an
+# image and the walk would have held on an empty keep-set.
 #
 # The script is a verbatim copy of manamesh modules/estate-gc/estate_gc.py
-# (synced 2026-08-22; its unit suite runs in manamesh's flake check).
+# (synced 2026-09-04 — it had missed the 2026-09-03 loader-unit walk, the fan-out debt
+# [[estate-gc-fanout-sync]] carries for the Pi copies; its unit suite runs in manamesh's
+# flake check).
 {
   sops.secrets.gatus-push-token.sopsFile = ../secrets/gatus-push.yaml;
 
   systemd.services.estate-gc = {
     description = "Estate GC: nix generations (30d, keep 2) + store";
-    path = [ config.nix.package ];
+    path = [ config.nix.package pkgs.docker ];
     environment = {
       GATUS_URL = "http://100.94.182.150:8080";
       GATUS_TOKEN_FILE = config.sops.secrets.gatus-push-token.path;
@@ -32,7 +42,7 @@
       Type = "oneshot";
       StateDirectory = "estate-gc";
       ExecStart = "${pkgs.python3}/bin/python3 ${./estate-gc/estate_gc.py}"
-        + " --max-age-days 30 --gatus-push gc_nixci-gc";
+        + " --max-age-days 30 --docker --gatus-push gc_nixci-gc";
       # The store scan yields to a running gate build (same containment
       # posture as the manamesh twin).
       CPUWeight = 30;

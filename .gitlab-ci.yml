@@ -16,8 +16,11 @@
 #
 # Image pinned by digest (ADR-0010), moved by deliberate MR since the bots retired
 # (ADR-0073, 2026-08-18; renovate.json deleted 2026-08-22 — manamesh
-# [[update-one-press]]'s remnant sweep). Keep it grouped with
-# modules/forge-runners.nix's copy — the two lines move together.
+# [[update-one-press]]'s remnant sweep). Since 2026-09-04 this is the LAST nixos/nix hand
+# pin in the estate's gates: the forge-gate runner's own image is this box's build
+# (modules/gate-image.nix) and every repo gated there names no image, but THIS gate runs
+# on msa2's lane, which loads no such image yet — manamesh [[nixci-own-gate-loaded-image]]
+# retires the line when it does.
 
 flake-check:
   image: nixos/nix:2.35.2@sha256:7a007c766426c1877758ddc5cb87a965ac131fc78c582ce0083d922d51ae945c
