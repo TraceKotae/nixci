@@ -25,7 +25,7 @@
     isNormalUser = true;
     extraGroups = [ "wheel" ];
     hashedPassword = "!"; # SSH-key-only account; no interactive password exists
-    openssh.authorizedKeys.keyFiles = [ ./keys/nixmain.pub ];
+    openssh.authorizedKeys.keyFiles = [ ./keys/nixmain.pub ./keys/nixsurfer.pub ];
   };
   # Admin = possession of the nixmain key (githubpi precedent); the box holds no
   # estate secrets to escalate to (see modules/forge-runners.nix header).
