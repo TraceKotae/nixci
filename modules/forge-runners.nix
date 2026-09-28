@@ -93,11 +93,18 @@ let
     # repo's CI file per ADR-0010. The "loosened deliberately, never by accident"
     # clause fired 2026-08-08 (manamesh forge-manamesh-gate port decisions, Daniel):
     # kestra/kestra carries the flow-validation gate (job-in-image — its pin is
-    # lockstep-asserted against app/kestra/compose.yaml by the job itself). The
+    # lockstep-asserted against app/kestra/image.nix by the job itself). The
     # renovate/renovate entries left 2026-08-22 with the pair lane's deletion (bots
     # retired 2026-08-18, ADR-0073 — manamesh [[update-one-press]]'s remnant sweep):
     # a fence narrows back when its venue dies. Still no socket, same egress
-    # deny — the fence names image repos, never "any image".
+    # deny — the fence names image repos, never "any image". It fired again 2026-09-28
+    # (Daniel, session 7 of manamesh [[authentik-sign-in]], ADR-0090): goauthentik/server
+    # carries the flow walk — job-in-image, kestra's shape: the job runs the recipe's
+    # copy of Authentik (lockstep with app/authentik/image.nix) against a scratch
+    # PostgreSQL service, so a version move that breaks signing in cannot merge. That
+    # service passes because this runner fences no services at all (no
+    # dockerAllowedServices, and GitLab's default is every image) — manamesh
+    # [[gate-runner-services-fence]] measures that and decides the fence.
     dockerAllowedImages = [
       # The box's own build (the default image; a job may name it too). nixos/nix* is NOT
       # admitted since 2026-09-04, once every gated repo had dropped its pinned image line
@@ -108,6 +115,7 @@ let
       "forge-gate*"
       "kestra/kestra*"
       "docker.io/kestra/kestra*"
+      "ghcr.io/goauthentik/server*" # one spelling: a ghcr reference always names its registry
     ];
     # Job containers ride dockerd's pinned PUBLIC resolvers (configuration.nix), so the
     # two mesh names are pinned here — sidecar peer IPs from `getent hosts` on this box,
