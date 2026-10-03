@@ -1,20 +1,25 @@
 # sops recipient policy — the manamesh ADR-0009 model, scoped to this one host:
-# every secret decrypts for the ADMIN set (nixmain + both YubiKeys + offline
-# break-glass, same keys as manamesh's .sops.yaml) plus nixci's own host-key age
-# identity, so it decrypts UNATTENDED at activation from the first boot (the host
-# ssh key is staged at install via nixos-anywhere --extra-files).
+# every secret decrypts for the ADMIN set (both YubiKeys + the offline break-glass
+# key, the same keys as manamesh's .sops.yaml; no machine is in it since manamesh
+# ADR-0009's 2026-10-01 amendment) plus nixci's own host-key age identity, so it
+# decrypts UNATTENDED at activation from the first boot (the host ssh key is staged
+# at install via nixos-anywhere --extra-files).
 #
-# After editing recipients here, re-key existing files:  sops updatekeys <file>
+# After editing recipients here, re-key the files (manamesh docs/runbook-sops.md,
+# "When a recipient changes"): a recipient ADDED, `sops updatekeys <file>`; one that
+# LEAVES, manamesh's tools/sops-rekey.sh run from this repo — updatekeys keeps the
+# data key the leaving key has already held.
 keys:
   # --- admin set (mirrors manamesh) ---
-  - &nixmain    age19h5awa5wvc85f6umxdqzrq6vaah0xu2qw5f5n8g95qkwmk4035psfup3pe
   - &yubikey1   age1yubikey1qv08ychwt0rsjwqpdke26dv0k4mwxnrrmfp8mmkxd5kt62sjc378sf7yza2
   - &yubikey2   age1yubikey1q2fku27rd49ywqyyh7ec28fms4lx5we8wzjhp9hr4er4mhgtnfgxua9j6dr
-  - &breakglass age1p7atw2crfsxvp7nty8wa5qmek6m2vuvtqes3wkaprmwznraxaucqrfzhmw
+  # Made on the offline stick and kept on paper and metal only (manamesh
+  # docs/runbook-breakglass.md).
+  - &breakglass age19j505v4hhtsrqvygvr0ellu8t0jxc4y3p8grhhq3ujx0u9r5nsms465sl6
   # --- this host (unattended decryption at activation) ---
   - &host_nixci age1ugtd7yhe50qrsam69924g0a47lf79ml3r4y963f02us9wruyvc3srvulfm
 
 creation_rules:
   - path_regex: secrets/.*\.yaml$
     key_groups:
-      - age: [*host_nixci, *nixmain, *yubikey1, *yubikey2, *breakglass]
+      - age: [*host_nixci, *yubikey1, *yubikey2, *breakglass]
