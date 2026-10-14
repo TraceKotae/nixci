@@ -33,7 +33,7 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | File | Purpose |
 |------|---------|
 | `flake.nix` | Inputs (nixpkgs 26.05, disko, sops-nix) + the `nixci` host; stamps `configurationRevision`. |
-| `configuration.nix` | systemd-boot, LAN-only (wifi deliberately dark), hardened SSH, sops, NetBird agent, docker. |
+| `configuration.nix` | systemd-boot, NetworkManager (LAN primary, Wi-Fi failover — `modules/lan-wifi-failover.nix`), SSH over the mesh only — the LAN side, docker0 included, takes udp/51820 and nothing else (manamesh ADR-0068 #6) — root's console password as the physical way in, sops, NetBird agent, docker. |
 | `hardware-configuration.nix` | Hand-authored from a live audit (Alder Lake-N AHCI, r8169 GbE, UEFI). |
 | `disko.nix` | Wipes the SATA SSD: 1 GiB ESP + ext4 root. Stateless box — nothing to back up. |
 | `.gitlab-ci.yml` | The gate: `flake check` + explicit toplevel eval, UNTAGGED on msa2's `manamesh-ci` lane — never this box's own runner. |
@@ -47,6 +47,7 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `secrets/nixci.yaml` | sops ciphertext: NetBird setup key + Wi-Fi PSK env. (`github-runner-pat` and the retired `nixci-deploy-key` were swept out 2026-08-10.) |
 | `secrets/gitlab.yaml` | sops ciphertext: the self-update deploy-token pair (username + secret). |
 | `secrets/forge-runners.yaml` | sops ciphertext: the two GitLab runner auth-token env files. |
+| `secrets/console.yaml` | sops ciphertext: root's console password, as a yescrypt hash — rendered before users exist (`neededForUsers`). The passphrase is Daniel's and lives nowhere in git. |
 | `keys/nixmain.pub` | NixMain's SSH key, trusted for admin/recovery. |
 
 ## How updates work (day-2)
@@ -72,6 +73,20 @@ to four GitLab jobs — accepted, re-run them.
 Secret rotation: edit the sops file with the admin recipients in `.sops.yaml`,
 merge — the timer delivers it. Plaintext staging only ever in the session
 scratchpad, never in this checkout (Nextcloud-synced tree).
+
+## Break-glass
+
+- **No LAN door.** The box takes the mesh's port from the LAN and nothing else — no
+  sshd, no ping, on its cable, its Wi-Fi and docker0 alike (`configuration.nix`,
+  manamesh ADR-0068 #6). Admin SSH is the mesh's.
+- **The console is the way in** (Daniel, 2026-10-14): a monitor on HDMI and a USB
+  keyboard, log in as `root` with the console passphrase — Daniel keeps it; its
+  yescrypt hash is `secrets/console.yaml`. sshd never takes it: it refuses root and
+  every password. Rescue and emergency mode ask for the same password.
+- **Bad generation:** the systemd-boot menu at the console boots an older one, no login
+  needed; from a shell, `nixos-rebuild switch --rollback`.
+- **Gate wedged:** the gate's recovery is manamesh ADR-0070 §7 — over the mesh, or at
+  this console.
 
 ## The gate's job image and its cache (2026-09-04)
 

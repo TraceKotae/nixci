@@ -33,12 +33,37 @@
 
   services.openssh = {
     enable = true;
+    # A mesh door (below) — the module's default opens it on every interface.
+    openFirewall = false;
     settings = {
       PasswordAuthentication = false;
       KbdInteractiveAuthentication = false;
       PermitRootLogin = "no";
     };
   };
+  # ⭐ The LAN side takes the mesh's port and nothing else (manamesh ADR-0068 #6, the
+  # flake hosts' modules/base.nix). What it took before were the firewall module's
+  # defaults — sshd and ping on every interface, beside the agent's udp/51820 below —
+  # chosen by nobody. Mesh traffic never meets these rules: NetBird puts `-i wt0 -j
+  # ACCEPT` at the head of INPUT at runtime, so the wt0 line is a fallback, not a second
+  # boundary. A gate job's packet to this host arrives on docker0, never wt0, so the same
+  # list is all a job can reach here: the mesh's port and replies (the posture ADR-0068
+  # #3 gave msa2; manamesh [[nixci-container-host-door-deny]]).
+  networking.firewall.allowPing = false;
+  networking.firewall.interfaces.wt0.allowedTCPPorts = config.services.openssh.ports;
+
+  # ⭐ The physical way in (Daniel, 2026-10-14: "nixci needs a physical way in"). With
+  # no LAN door left, a gate box whose mesh is wedged is reached at its keyboard: root
+  # logs in at the console with a password, and nowhere else — sshd refuses root and
+  # every password three ways above. Rescue and emergency mode ask for the same
+  # password, where a locked root left them a dead end (manamesh ADR-0070 §7's
+  # amendment). The yescrypt hash is sops-managed and rendered before users exist
+  # (neededForUsers); the passphrase itself is Daniel's, kept off this repo.
+  sops.secrets.root-password-hash = {
+    sopsFile = ./secrets/console.yaml;
+    neededForUsers = true;
+  };
+  users.users.root.hashedPasswordFile = config.sops.secrets.root-password-hash.path;
 
   # --- Secrets (sops, ADR-0009 model) --------------------------------------
   # Age identity = this host's ssh host key, STAGED AT INSTALL via nixos-anywhere
