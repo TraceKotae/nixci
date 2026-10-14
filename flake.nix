@@ -56,6 +56,10 @@
         # CI runner the estate has was, until this, the one host nothing watched.
         ./modules/health-publisher.nix
 
+        # This box's firewall as netfilter holds it, served read-only on wt0:8733 for msa2's
+        # LAN-side read-back (manamesh ADR-0068 #9).
+        ./modules/lan-facts.nix
+
         # Weekly GC: estate mechanism, local 30d horizon (manamesh ADR-0079).
         ./modules/estate-gc.nix
 
