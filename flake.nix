@@ -43,7 +43,7 @@
         # (manamesh ADR-0070 §5 as revised 2026-08-08) — docker executor, never shell.
         ./modules/forge-runners.nix
 
-        # LAN-primary networking with event-driven Wi-Fi failover (SpareWiFi).
+        # LAN-primary networking with event-driven Wi-Fi failover (HouseWiFi).
         ./modules/lan-wifi-failover.nix
 
         # Accept the estate's break-glass kill switch (manamesh ADR-0026).

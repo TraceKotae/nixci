@@ -1,11 +1,11 @@
 # LAN-primary / Wi-Fi-failover networking (Daniel, 2026-07-28). The box lives on
-# Ethernet; Wi-Fi ("SpareWiFi") exists ONLY as the fallback path for when the
+# Ethernet; Wi-Fi ("HouseWiFi") exists ONLY as the fallback path for when the
 # cable/switch side is gone, so the radio is kept OFF whenever the LAN carrier is up.
 #
 # Event-driven, not polled: a NetworkManager dispatcher hook maps ethernet
 # up/down straight to radio off/on — zero detection latency, and the retry loop
 # for an absent SSID comes free from NM itself (radio on + autoconnect profile =
-# periodic rescan until SpareWiFi appears). One gap events can't cover: the radio
+# periodic rescan until HouseWiFi appears). One gap events can't cover: the radio
 # state PERSISTS across reboots (NetworkManager.state), so a box shut down on LAN
 # (radio off) and booted without LAN would see no carrier-change event and stay
 # dark — the boot-time oneshot below reconciles exactly that case.
@@ -22,17 +22,19 @@ in
     wifi.powersave = false; # failover link — reliability over milliwatts
 
     ensureProfiles = {
-      # PSK via sops (repo dir is Nextcloud-synced — no plaintext in the tree).
+      # HouseWiFi is the estate boxes' own Wi-Fi (VLAN 36, manamesh control/lan): one
+      # key per box, bound to its Wi-Fi MAC on the controller — this box's own key, via
+      # sops (repo dir is Nextcloud-synced — no plaintext in the tree).
       environmentFiles = [ config.sops.secrets.wifi-psk-env.path ];
-      profiles.sparewifi = {
+      profiles.housewifi = {
         connection = {
-          id = "sparewifi";
+          id = "housewifi";
           type = "wifi";
           autoconnect = true;
           autoconnect-retries = 0; # 0 = retry forever (default gives up after 4)
         };
         wifi = {
-          ssid = "SpareWiFi";
+          ssid = "HouseWiFi";
           mode = "infrastructure";
         };
         wifi-security = {
