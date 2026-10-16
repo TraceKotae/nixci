@@ -51,6 +51,15 @@
   # #3 gave msa2; manamesh [[nixci-container-host-door-deny]]).
   networking.firewall.allowPing = false;
   networking.firewall.interfaces.wt0.allowedTCPPorts = config.services.openssh.ports;
+  # ⭐ What this box forwards: nothing a rule does not allow (manamesh ADR-0068 #11). FORWARD's
+  # policy is DROP in both families, so a packet from the LAN that no rule claims is dropped,
+  # not handed on. docker's own chains carry the gate jobs' traffic and its replies, NetBird's
+  # two wt0 lines the mesh's; the ACCEPT policy before took nothing of theirs (0 packets in 20 h
+  # of gate jobs, 2026-10-16) and passed on a packet buildpi sent through from HouseWiFi.
+  # The firewall sets it at every start and reload; msa2 reads it back (hosts_lan-accept).
+  networking.firewall.extraCommands = ''
+    ip46tables -P FORWARD DROP
+  '';
 
   # ⭐ The physical way in (Daniel, 2026-10-14: "nixci needs a physical way in"). With
   # no LAN door left, a gate box whose mesh is wedged is reached at its keyboard: root
