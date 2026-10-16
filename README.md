@@ -37,7 +37,7 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `hardware-configuration.nix` | Hand-authored from a live audit (Alder Lake-N AHCI, r8169 GbE, UEFI). |
 | `disko.nix` | Wipes the SATA SSD: 1 GiB ESP + ext4 root. Stateless box — nothing to back up. |
 | `.gitlab-ci.yml` | The gate: `flake check` + explicit toplevel eval, UNTAGGED on msa2's `manamesh-ci` lane — never this box's own runner. |
-| `modules/forge-runners.nix` | The two GitLab gate runner entries (forge instance runner + msa2's `nix`-tagged lane) — docker executor, never shell; both default to the box's own job image. |
+| `modules/forge-runners.nix` | The two GitLab gate runner entries (forge instance runner + msa2's `nix`-tagged lane) — docker executor, never shell; both default to the box's own job image. Job containers reach no private address (`MANAMESH-LAN` in `DOCKER-USER`, manamesh ADR-0068), which the fence tells by source address — so docker's only address pool is that range, `172.16.0.0/12` (ADR-0063), and the build refuses any other pool, a missing one, or a `bip`/`fixed-cidr` (since 2026-10-16). |
 | `modules/gate-image.nix` | The gate's JOB IMAGE as a nix build of this repo's nixpkgs: static busybox, bash and nix copied outside `/nix`, no store layers, fixed tag `forge-gate:nix` (manamesh [[gate-image-nix-cache]]). |
 | `modules/ci-images.nix` | The loader: docker-loads the job image onto this box's daemon at every converge under its fixed tag (manamesh's `hosts/msa2/ci-images.nix` mold, same option and unit names). |
 | `modules/forge-gate-nix-gc.nix` | The forge-gate runner's `/nix` cache volume: created non-empty by the box (never image-seeded), a root per manamesh pipeline, `nix-collect-garbage` weekly through the loaded image; one JSON receipt. |

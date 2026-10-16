@@ -83,6 +83,14 @@ let
   # run (the task's Log has the number). Reset lever, unchanged: stop the runner, rm, start.
   gateNixVolume = "forge-gate-nix";
 
+  # The fence's source key AND docker's only address pool (manamesh ADR-0063, as msa2 and
+  # forgepi pin it). MANAMESH-LAN matches a container by its source address, so a network
+  # docker allocates outside this range would pass the fence: docker's built-in pools run
+  # 172.17–172.31 and then continue into 192.168.0.0/16 — the management LAN first, then
+  # the IoT network — once fifteen networks exist (leaked per-job networks, or a job that
+  # sets FF_NETWORK_PER_BUILD). Read by the pin, the assertion and the fence script below.
+  containerPool = "172.16.0.0/12";
+
   mkGate = envSecret: limit: {
     authenticationTokenConfigFile = config.sops.secrets.${envSecret}.path;
     executor = "docker";
@@ -249,6 +257,29 @@ in
   # restart, since it changes the unit file.
   systemd.services.gitlab-runner.reloadIfChanged = lib.mkForce false;
 
+  # Every network docker makes on this box comes from the fence's own source range (see
+  # containerPool above) — pinned, and refused at build in any other shape. msa2's guard
+  # (manamesh hosts/msa2/container-egress.nix) passes when NO pool is declared, which is
+  # exactly where this box stood until 2026-10-16; this one also refuses that, and a
+  # bip/fixed-cidr, which would place docker0 outside the pool.
+  virtualisation.docker.daemon.settings.default-address-pools = [
+    { base = containerPool; size = 24; }
+  ];
+  assertions = [{
+    assertion =
+      let
+        s = config.virtualisation.docker.daemon.settings;
+        pools = s.default-address-pools or [ ];
+      in
+      pools != [ ] && lib.all (p: p.base == containerPool) pools
+      && (s.bip or null) == null && (s.fixed-cidr or null) == null;
+    message = ''
+      forge-runners: docker's address pools must be exactly ${containerPool} (and no bip or
+      fixed-cidr) — MANAMESH-LAN fences containers by that source range, and docker's
+      built-in pools continue into 192.168.0.0/16, past the fence.
+    '';
+  }];
+
   # manamesh ADR-0068, ported (hosts/msa2/container-egress.nix is the original, its
   # header the full reasoning): container-originated traffic gets NO path into private
   # address space — not the LAN this box sits on, not a 10/8 that does not exist yet.
@@ -278,11 +309,11 @@ in
       iptables -N MANAMESH-LAN 2>/dev/null || iptables -F MANAMESH-LAN
 
       for space in 192.168.0.0/16 10.0.0.0/8; do
-        iptables -A MANAMESH-LAN -s 172.16.0.0/12 -d "$space" \
+        iptables -A MANAMESH-LAN -s ${containerPool} -d "$space" \
           -m limit --limit 6/hour --limit-burst 3 \
           -m comment --comment "manamesh: sampled record of a denied reach" \
           -j LOG --log-prefix "manamesh-lan-deny: " --log-level 4
-        iptables -A MANAMESH-LAN -s 172.16.0.0/12 -d "$space" \
+        iptables -A MANAMESH-LAN -s ${containerPool} -d "$space" \
           -m comment --comment "manamesh: private space off-limits to containers" -j DROP
       done
 
