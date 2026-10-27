@@ -14,6 +14,11 @@
 # template's lesson: a gate that silently skips its one load-bearing eval is the
 # failure class forgepi actually hit; explicit beats incidental).
 #
+# `nix flake check` also BUILDS `checks.x86_64-linux.gitlab-runner` since 2026-10-27:
+# the runner pin — GitLab's release binary fetched against its pinned hash and run
+# against its pinned version (modules/gitlab-runner-release.nix) — so a pin that does not
+# run cannot merge. It costs one download of the binary (~125–140 MB) per pipeline.
+#
 # Image pinned by digest (ADR-0010), moved by deliberate MR since the bots retired
 # (ADR-0073, 2026-08-18; renovate.json deleted 2026-08-22 — manamesh
 # [[update-one-press]]'s remnant sweep). Since 2026-09-04 this is the LAST nixos/nix hand

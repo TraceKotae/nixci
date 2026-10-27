@@ -6,11 +6,9 @@
     # configuration.nix in sync when bumping the release.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
-    # Unstable, for exactly ONE package: gitlab-runner (manamesh ADR-0071). The daemon
-    # must track the two 19.x GitLab servers it gates, and stable's ceiling is 18.11.3 —
-    # a full major behind, outside GitLab's stay-in-sync window. Everything else on this
-    # box stays on stable.
-    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # No unstable input since 2026-10-27: it carried exactly one package, gitlab-runner
+    # (manamesh ADR-0071 §5), which is GitLab's own release binary now
+    # (modules/gitlab-runner-release.nix, manamesh [[gitlab-runner-floor]]).
 
     disko.url = "github:nix-community/disko";
     disko.inputs.nixpkgs.follows = "nixpkgs";
@@ -19,7 +17,15 @@
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, nixpkgs-unstable, disko, sops-nix, ... }: {
+  outputs = { self, nixpkgs, disko, sops-nix, ... }: {
+    # The gate BUILDS the runner pin: GitLab's release binary, fetched against its pinned hash
+    # and run against its pinned version (modules/gitlab-runner-release.nix), so a pin that
+    # does not run cannot merge. Read off the host's own config — the one value the service
+    # runs, never spelled twice. `nix flake check` builds every `checks` derivation, and
+    # .gitlab-ci.yml runs it.
+    checks.x86_64-linux.gitlab-runner =
+      self.nixosConfigurations.nixci.config.services.gitlab-runner.package;
+
     nixosConfigurations.nixci = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
@@ -75,7 +81,7 @@
           system.configurationRevision = self.rev or self.dirtyRev or "dirty";
         })
       ];
-      specialArgs = { inherit self nixpkgs-unstable; };
+      specialArgs = { inherit self; };
     };
   };
 }

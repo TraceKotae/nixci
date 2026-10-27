@@ -1,4 +1,4 @@
-{ config, lib, pkgs, nixpkgs-unstable, ... }:
+{ config, lib, pkgs, ... }:
 # The GitLab gate runners — manamesh ADR-0070 §5 as revised 2026-08-08: nixci is the
 # estate's ONE architecture gate box, running two runner entries against two instances:
 #
@@ -198,17 +198,21 @@ in
 
   services.gitlab-runner = {
     enable = true;
-    # The daemon from UNSTABLE, deliberately (manamesh ADR-0071): this one binary gates
-    # both 19.x GitLab servers, and stable's ceiling is 18.11.3 — a full major behind,
-    # outside GitLab's "runner major.minor should stay in sync" window (measured
-    # 2026-08-10: nixos-26.05 = 18.11.3, unstable = 19.1.1). Unstable trails upstream by
-    # about a minor, which is inside it. The version moves when flake.lock moves — the
-    # estate press's resolve moves it (manamesh [[update-one-press]]; it replaced the
-    # Renovate lock-maintenance lane, retired 2026-08-18) — and the skew watcher on
-    # msa2 is the signal if it falls behind
-    # again; a broken runner still cannot block its own fix (this repo gates on msa2's
-    # lane). If unstable proves unreliable, pivot to a pinned package then (ADR-0071).
-    package = nixpkgs-unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.gitlab-runner;
+    # GitLab's OWN release binary since 2026-10-27 (modules/gitlab-runner-release.nix; manamesh
+    # [[gitlab-runner-floor]] part 2). This one daemon gates both GitLab servers, so GitLab
+    # moves only as far as it allows. Its source until then, nixpkgs-unstable (manamesh
+    # ADR-0071 §5 — stable's 18.11.3 was a full major behind the 19.x servers), stood on
+    # 19.2.1 from 2026-08-11 while GitLab shipped 19.5, a required stop: §5's "if unstable
+    # proves unreliable, pivot then". The estate press moves the pin together with GitLab, in
+    # this repo's press MR beside flake.lock (the rule: manamesh update-guide.md §GitLab).
+    # What tells when it goes wrong: a pin that does not run fails this repo's gate (flake.nix
+    # `checks`); a binary that does not start leaves gitlab-runner inactive or failed, which
+    # reds hosts_nixci (modules/health-publisher.nix); a move the press could not make is
+    # named in its receipt. Nothing pages for a runner that merely stops moving until the
+    # forge leaves GitLab's backport window (manamesh forge-version-watch, arm 2) — that
+    # watcher has no runner arm, since `/runners` needs a Maintainer token it does not hold.
+    # A broken runner still cannot block its own fix: this repo gates on msa2's lane.
+    package = pkgs.callPackage ./gitlab-runner-release.nix { };
     # TWO since 2026-09-04 (Daniel: "the 5 GB cap comes from a renovate area" — fewer,
     # bigger jobs). FIVE was the bot-era sizing (2026-08-13, manamesh
     # nixci-runner-concurrency — three concurrent bot MRs x one gate each + the renovate

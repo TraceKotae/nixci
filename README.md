@@ -36,8 +36,9 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `configuration.nix` | systemd-boot, NetworkManager (LAN primary, Wi-Fi failover — `modules/lan-wifi-failover.nix`), SSH over the mesh only — the LAN side, docker0 included, takes udp/51820 and nothing else (manamesh ADR-0068 #6), and nothing is forwarded that no rule allows: FORWARD's policy is DROP (#11) — root's console password as the physical way in, sops, NetBird agent, docker. |
 | `hardware-configuration.nix` | Hand-authored from a live audit (Alder Lake-N AHCI, r8169 GbE, UEFI). |
 | `disko.nix` | Wipes the SATA SSD: 1 GiB ESP + ext4 root. Stateless box — nothing to back up. |
-| `.gitlab-ci.yml` | The gate: `flake check` + explicit toplevel eval, UNTAGGED on msa2's `manamesh-ci` lane — never this box's own runner. |
+| `.gitlab-ci.yml` | The gate: `flake check` — which builds `checks.gitlab-runner`, the runner pin run against its pinned version — + explicit toplevel eval, UNTAGGED on msa2's `manamesh-ci` lane — never this box's own runner. |
 | `modules/forge-runners.nix` | The two GitLab gate runner entries (forge instance runner + msa2's `nix`-tagged lane) — docker executor, never shell; both default to the box's own job image. Job containers reach no private address (`MANAMESH-LAN` in `DOCKER-USER`, manamesh ADR-0068), which the fence tells by source address — so docker's only address pool is that range, `172.16.0.0/12` (ADR-0063), and the build refuses any other pool, a missing one, or a `bip`/`fixed-cidr` (since 2026-10-16). |
+| `modules/gitlab-runner-release.nix` | The `gitlab-runner` daemon as GitLab's own statically linked release binary — `version` and GitLab's `hash`, one per line, the line contract the estate press rewrites; the install check refuses any version but the pinned one (manamesh [[gitlab-runner-floor]], 2026-10-27). |
 | `modules/gate-image.nix` | The gate's JOB IMAGE as a nix build of this repo's nixpkgs: static busybox, bash and nix copied outside `/nix`, no store layers, fixed tag `forge-gate:nix` (manamesh [[gate-image-nix-cache]]). |
 | `modules/ci-images.nix` | The loader: docker-loads the job image onto this box's daemon at every converge under its fixed tag (manamesh's `hosts/msa2/ci-images.nix` mold, same option and unit names). |
 | `modules/forge-gate-nix-gc.nix` | The forge-gate runner's `/nix` cache volume: created non-empty by the box (never image-seeded), a root per manamesh pipeline, `nix-collect-garbage` weekly through the loaded image; one JSON receipt. |
@@ -64,12 +65,21 @@ move: this very change gated green with the box's runner service deliberately
 stopped). **Package updates**: the estate press resolves this repo (manamesh
 [[update-one-press]] — a resolve sibling since 2026-08-19): one press runs a full
 `nix flake update` here and lands it as its own gated, sha-pinned MR on msa2's
-lane. `gitlab-runner` rides nixpkgs-unstable in that lock, deliberately — stable's
-ceiling is a full major behind the 19.x servers this box gates; msa2's skew
-watcher pages if the runner falls out of the servers' window. (The press-fired
-Renovate pair lane this replaced retired 2026-08-18, ADR-0073; its renovate.json
-here was deleted 2026-08-22.) A switch may interrupt in-flight CI jobs — up
-to four GitLab jobs — accepted, re-run them.
+lane. (The press-fired Renovate pair lane this replaced retired 2026-08-18, ADR-0073;
+its renovate.json here was deleted 2026-08-22.) A switch may interrupt in-flight CI
+jobs — up to two, the runner's `concurrent` — accepted, re-run them.
+
+**The runner is GitLab's own release binary** (since 2026-10-27, manamesh
+[[gitlab-runner-floor]]): `modules/gitlab-runner-release.nix` pins its version and
+GitLab's hash, and the same press moves that pin together with GitLab, in this repo's
+press MR beside the lock — the rule lives in manamesh `update-guide.md` §GitLab. Until
+then it came from a nixpkgs-unstable input, whose build stood on 19.2.1 from
+2026-08-11 while GitLab shipped 19.5, and held both GitLabs on 19.4. What tells when
+it goes wrong: the gate builds the pin and runs it, so one that does not run cannot
+merge; a binary that does not start reds `hosts_nixci`; a move the press could not
+make is named in its receipt. Nothing pages for a runner that merely stops moving
+until the forge leaves GitLab's backport window (manamesh `forge-version-watch`) —
+that watcher has no runner arm.
 
 Secret rotation: edit the sops file with the admin recipients in `.sops.yaml`,
 merge — the timer delivers it. Plaintext staging only ever in the session
