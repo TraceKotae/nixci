@@ -15,9 +15,15 @@
 
     sops-nix.url = "github:Mic92/sops-nix";
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
+
+    # The code the estate's repos share, one copy (manamesh ADR-0096): its files only, read with
+    # this repo's nixpkgs. From the read-only copy on msa2's GitLab, which hosts this repo too —
+    # this repo's gate runs on msa2's lane, which reaches no forge (ADR-0096's amendment). The
+    # forge's push mirror writes the copy, and the press holds it to the commit every repo locks.
+    estate-lib = { url = "git+https://gitlab.manamesh.org/architecture/estate-lib?ref=main"; flake = false; };
   };
 
-  outputs = { self, nixpkgs, disko, sops-nix, ... }: {
+  outputs = { self, nixpkgs, disko, sops-nix, estate-lib, ... }: {
     # The gate BUILDS the runner pin: GitLab's release binary, fetched against its pinned hash
     # and run against its pinned version (modules/gitlab-runner-release.nix), so a pin that
     # does not run cannot merge. Read off the host's own config — the one value the service
@@ -25,6 +31,79 @@
     # .gitlab-ci.yml runs it.
     checks.x86_64-linux.gitlab-runner =
       self.nixosConfigurations.nixci.config.services.gitlab-runner.package;
+
+    # The health publisher (modules/health-publisher.nix): the unit's own text, as its unit runs
+    # it, into every verdict it owes `hosts_nixci` — a count it cannot read said, never pushed as
+    # none; a unit restarted in a loop named — against estate-lib's stubs, with nixci's own: the
+    # runner's registration asked of the forge (a call the stub answers, never a push), the two
+    # units it asks after, and the collector receipt's age. The shared case "systemd cannot answer"
+    # is the failed-unit count's: `is-active` answers by its own variables. The files the unit
+    # reads — the runner's env, the receipt — are put in place by the setup.
+    checks.x86_64-linux.health-publisher =
+      let
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        cases = import "${estate-lib}/unit-script-cases.nix" { inherit pkgs; };
+        box = self.nixosConfigurations.nixci.config;
+        at = "hosts_nixci/external?";
+      in
+      cases.run {
+        name = "nixci-health-publisher";
+        script = box.systemd.services.health-publisher.script;
+        substitutions = [
+          { from = box.sops.secrets.gatus-push-token.path; to = "$STUB_DIR/token"; }
+          { from = box.sops.secrets.forge-runner-env.path; to = "$STUB_DIR/runner-env"; }
+          { from = box.manamesh.forgeGateCache.receipt; to = "$STUB_DIR/receipt.json"; }
+        ];
+        stubs = {
+          curl = ''
+            case "$*" in
+              */api/v4/runners/verify*) printf "%s" "''${STUB_VERIFY:-200}"; exit "''${STUB_VERIFY_RC:-0}" ;;
+            esac
+            printf "%s\n" "$*" >> "$STUB_DIR/curl"; exit "''${STUB_CURL_RC:-0}"'';
+          systemctl = ''
+            case "$1" in
+              is-active)
+                case "$2" in
+                  gitlab-runner) s="''${STUB_RUNNER:-active}" ;;
+                  forge-gate-nix-gc.timer) s="''${STUB_GC_TIMER:-active}" ;;
+                  *) s=inactive ;;
+                esac
+                echo "$s"; [ "$s" = active ] ;;
+              *)
+                if [ "''${STUB_SYSTEMCTL:-}" = fail ]; then echo "Failed to connect to bus: No such file or directory" >&2; exit 1; fi
+                for _ in $(seq 1 "''${STUB_FAILED:-0}"); do echo "x.service loaded failed failed X"; done ;;
+            esac'';
+          stat = ''
+            if [ "''${STUB_STAT:-}" = fail ]; then echo "stat: cannot statx: Input/output error" >&2; exit 1; fi
+            exec ${pkgs.coreutils}/bin/stat "$@"'';
+        };
+        setup = ''
+          printf 'CI_SERVER_URL=https://forge.invalid\nCI_SERVER_TOKEN=glrt-stub\n' > runner-env
+          touch receipt.json
+        '';
+        cases = cases.hostHealthCases "hosts_nixci" ++ [
+          { name = "the runner stopped — named"; env.STUB_RUNNER = "inactive";
+            push = "${at}success=false&error=gitlab-runner-inactive,"; }
+          { name = "the forge refuses the runner's registration — its code named"; env.STUB_VERIFY = "403";
+            push = "${at}success=false&error=forge-verify-http-403,"; }
+          { name = "the forge unreachable"; env = { STUB_VERIFY = "000"; STUB_VERIFY_RC = "7"; };
+            push = "${at}success=false&error=forge-unreachable,"; }
+          { name = "the runner's env file unreadable — said"; setup = "rm runner-env";
+            push = "${at}success=false&error=forge-runner-env-unreadable,"; }
+          { name = "the collector's timer stopped"; env.STUB_GC_TIMER = "inactive";
+            push = "${at}success=false&error=gate-gc-timer-inactive,"; }
+          { name = "the receipt nine days old — overdue";
+            setup = "touch -d @$(( $(date +%s) - 9 * 86400 )) receipt.json";
+            push = "${at}success=false&error=gate-gc-overdue,"; }
+          { name = "no receipt — said, never read as a fresh one"; setup = "rm receipt.json";
+            push = "${at}success=false&error=gate-gc-receipt-absent,"; }
+          { name = "the receipt's age unreadable — said"; env.STUB_STAT = "fail";
+            push = "${at}success=false&error=gate-gc-receipt-unread,"; }
+        ];
+      };
+    # The restart check's own verdicts, against this repo's nixpkgs.
+    checks.x86_64-linux.restart-loop-check =
+      import "${estate-lib}/restart-loop-check.nix" { pkgs = nixpkgs.legacyPackages.x86_64-linux; };
 
     nixosConfigurations.nixci = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
@@ -81,7 +160,7 @@
           system.configurationRevision = self.rev or self.dirtyRev or "dirty";
         })
       ];
-      specialArgs = { inherit self; };
+      specialArgs = { inherit self estate-lib; };
     };
   };
 }

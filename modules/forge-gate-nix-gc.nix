@@ -27,7 +27,7 @@
 #     locks on the same inodes and survive the pid namespace; on top of that the collector
 #     DEFERS while any `runner-*` container exists (the runner's container names, measured
 #     in a job trace), one minute at a time, bounded — then holds by name, nothing deleted.
-#   * every run writes one JSON receipt (/var/lib/forge-gate-nix-gc/receipt.json). No Gatus
+#   * every run writes one JSON receipt (`manamesh.forgeGateCache.receipt`). No Gatus
 #     row (Daniel, 2026-09-04): a failed run is a failed unit, which the health publisher
 #     counts into hosts_nixci within the hour, and the publisher reads this receipt's age
 #     and the timer's state so a collector that stops firing reds the same tile.
@@ -52,14 +52,14 @@ let
       # A drill seam: FORGE_GATE_GC_WAIT_MIN=1 by hand fires the held exit in a minute.
       wait_min="''${FORGE_GATE_GC_WAIT_MIN:-${toString cfg.waitMinutes}}"
       data=${dataDir}
-      state=/var/lib/forge-gate-nix-gc
+      receipt=${cfg.receipt}
       t0=$(date +%s)
       finish() { # status reason roots_kept roots_pruned freed paths
-        mkdir -p "$state"
+        mkdir -p "$(dirname "$receipt")"
         printf '{"ts":"%s","volume":"%s","status":"%s","reason":"%s","roots_kept":%s,"roots_pruned":%s,"freed":"%s","paths_deleted":%s,"duration_s":%s}\n' \
-          "$(date -u +%FT%TZ)" "$vol" "$1" "$2" "$3" "$4" "$5" "$6" "$(( $(date +%s) - t0 ))" > "$state/receipt.json.tmp"
-        mv "$state/receipt.json.tmp" "$state/receipt.json"
-        echo "receipt: $(cat "$state/receipt.json")"
+          "$(date -u +%FT%TZ)" "$vol" "$1" "$2" "$3" "$4" "$5" "$6" "$(( $(date +%s) - t0 ))" > "$receipt.tmp"
+        mv "$receipt.tmp" "$receipt"
+        echo "receipt: $(cat "$receipt")"
       }
 
       # 1. defer while a job runs — bounded, then held by name (the three-verdict rule)
@@ -134,6 +134,14 @@ in
       default = 30;
       description = "How long the collector defers behind a live runner job before holding by name.";
     };
+    # The one spelling of where every run's receipt lands: the collector writes it, the health
+    # publisher reads its age (modules/health-publisher.nix) — never a path typed in two scripts.
+    receipt = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      default = "/var/lib/forge-gate-nix-gc/receipt.json";
+      description = "The collector's receipt, inside its StateDirectory; read by the health publisher.";
+    };
   };
 
   config = {
@@ -159,7 +167,7 @@ in
       requires = [ "docker.service" ];
       serviceConfig = {
         Type = "oneshot";
-        StateDirectory = "forge-gate-nix-gc";
+        StateDirectory = lib.removePrefix "/var/lib/" (dirOf cfg.receipt); # the receipt's own folder
         ExecStart = lib.getExe gc;
         # Yields to a live gate build the way the store GC does.
         CPUWeight = 30;

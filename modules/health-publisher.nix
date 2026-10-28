@@ -19,6 +19,12 @@
 # A failed push (Pi unreachable, mesh down) is deliberately swallowed below, because the
 # heartbeat already catches exactly that — the same reasoning as msa2's publisher.
 #
+# A count it cannot read is said on the row, never pushed as none (manamesh
+# [[box-publishers-green-on-unread]]), and a unit systemd keeps restarting — which never fails,
+# so never reaches the count — is named: estate-lib's restart check, a unit restarted 3 or more
+# times within 30 minutes of this boot (manamesh ADR-0033, ADR-0096). The gate runs this unit's
+# own text into every verdict (flake.nix, `checks.x86_64-linux.health-publisher`).
+#
 # ⭐⭐ WHY THE PREDICATE ASKS THE FORGE, AND NOT JUST systemd. The naive port — disk plus
 # `systemctl --state=failed` — would report a perfectly healthy nixci while no job is ever
 # picked up, which is the very failure this file exists to catch. What makes that gap real
@@ -75,7 +81,7 @@
 # being closed is the *silent* dead runner, not the one a human notices within minutes by
 # watching their PR sit there. `--retry` below absorbs single API blips so they never become
 # an hour of parked train.
-{ config, pkgs, lib, ... }:
+{ config, pkgs, lib, estate-lib, ... }:
 let
   # The rpi5 control node's stable mesh IP. It has no DNS record (control node), and estate
   # hosts have no mesh DNS anyway, so target the IP directly — the msa2 publisher precedent.
@@ -98,13 +104,14 @@ in
     description = "Push nixci host health to Gatus on the Pi (manamesh ADR-0033, Increment 3)";
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
-    path = [ pkgs.curl pkgs.coreutils pkgs.systemd ];
+    path = [ pkgs.curl pkgs.coreutils pkgs.systemd
+             (import "${estate-lib}/restart-loop-check.nix" { inherit pkgs; }) ];
     serviceConfig.Type = "oneshot";
     script = ''
       set -uo pipefail
       err=""
 
-      # ⭐⭐ EVERY COMMAND SUBSTITUTION BELOW CARRIES `|| var=default`, AND THAT IS LOAD-BEARING.
+      # ⭐⭐ EVERY COMMAND SUBSTITUTION BELOW CARRIES `|| var=…`, AND THAT IS LOAD-BEARING.
       # NixOS wraps `systemd.services.*.script` in `set -e` (read the rendered unit script if
       # you doubt it), and this script adds `pipefail`. Together they mean a pipeline that
       # legitimately reports "nothing found" — grep with no match exits 1 — KILLS THE SCRIPT
@@ -115,18 +122,32 @@ in
       # the NEXT run's failed-units count with a misleading cause.
       #
       # The rule this file is built on: A HEALTH PUBLISHER MUST NOT BE ABLE TO EXIT BEFORE IT
-      # PUSHES. Every fact it gathers is best-effort with an explicit default; only the push
-      # is mandatory. msa2's publisher never hit this because none of its pipelines can
+      # PUSHES. Every read keeps its status out of errexit's reach and leaves a value the
+      # check after it reds on: a read that fails is said on the row (`root-disk-unread`, …),
+      # never pushed as "none" and never the end of the run before the push. Only the push is
+      # mandatory. msa2's publisher never hit this because none of its pipelines can
       # legitimately fail — this one asks a question whose answer is sometimes "none".
 
       # --- what only this host can see -------------------------------------------------
-      pct=$(df --output=pcent / | tail -1 | tr -dc '0-9') || pct=""
+      pct=$(df --output=pcent / | tail -1 | tr -dc '0-9') || pct=unread
       # CI churn writes into the nix store and `nix.gc` is the only thing that shrinks it;
       # a full store fails builds while every other signal still looks green.
-      [ "''${pct:-0}" -ge 90 ] && err="''${err}root-disk-''${pct}pct,"
+      case "$pct" in
+        "" | *[!0-9]*) err="''${err}root-disk-unread," ;;
+        *) if [ "$pct" -ge 90 ]; then err="''${err}root-disk-''${pct}pct,"; fi ;;
+      esac
 
-      nf=$(systemctl list-units --state=failed --no-legend --plain --no-pager | wc -l) || nf=0
-      [ "''${nf:-0}" -gt 0 ] && err="''${err}''${nf}-failed-units,"
+      nf=$(systemctl list-units --state=failed --no-legend --plain --no-pager | wc -l) || nf=unread
+      case "$nf" in
+        0) ;;
+        "" | *[!0-9]*) err="''${err}failed-units-unread," ;;
+        *) err="''${err}''${nf}-failed-units," ;;
+      esac
+
+      # A unit systemd keeps restarting is never failed, so the count above cannot see a crash
+      # loop: the check names a unit restarted 3 or more times within 30 minutes of this boot.
+      rl=$(restart-loop-check) || rl="restarts-unread,"
+      err="''${err}''${rl}"
 
       # --- half one: the process. `is-active`, not the failed-units count above ----------
       # gitlab-runner is Restart=no, so a CRASH does reach `failed` and is already counted —
@@ -182,13 +203,20 @@ in
       # rule at the top of this script.
       gt=$(systemctl is-active forge-gate-nix-gc.timer) || gt="''${gt:-unknown}"
       [ "''${gt:-unknown}" != "active" ] && err="''${err}gate-gc-timer-''${gt:-unknown},"
-      gr_receipt=/var/lib/forge-gate-nix-gc/receipt.json
-      if [ -f "$gr_receipt" ]; then
+      # The receipt's age is read or said: one that cannot be read is `gate-gc-receipt-unread`,
+      # never a fresh one, and none at all is `gate-gc-receipt-absent` — every run writes one
+      # (weekly since 2026-09-04, Persistent), so none means the collector stopped writing it.
+      # Its path is the collector's own option, never typed here.
+      gr_receipt=${config.manamesh.forgeGateCache.receipt}
+      if [ -e "$gr_receipt" ]; then
         gmt=$(stat -c %Y "$gr_receipt") || gmt=""
         gnow=$(date +%s) || gnow=""
-        if [ -n "''${gmt:-}" ] && [ -n "''${gnow:-}" ] && [ $((gnow - gmt)) -gt $((8 * 86400)) ]; then
-          err="''${err}gate-gc-overdue,"
-        fi
+        case "$gmt:$gnow" in
+          :* | *: | *[!0-9:]*) err="''${err}gate-gc-receipt-unread," ;;
+          *) if [ $((gnow - gmt)) -gt $((8 * 86400)) ]; then err="''${err}gate-gc-overdue,"; fi ;;
+        esac
+      else
+        err="''${err}gate-gc-receipt-absent,"
       fi
 
       if [ -z "$err" ]; then ok=true; else ok=false; fi

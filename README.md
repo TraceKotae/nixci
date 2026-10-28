@@ -32,7 +32,7 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 
 | File | Purpose |
 |------|---------|
-| `flake.nix` | Inputs (nixpkgs 26.05, disko, sops-nix) + the `nixci` host; stamps `configurationRevision`. |
+| `flake.nix` | Inputs (nixpkgs 26.05, disko, sops-nix, and `estate-lib` — the code the estate's repos share, its files only, from the read-only copy on msa2's GitLab: this repo's gate runs on msa2's lane, which reaches no forge; manamesh ADR-0096 and its amendment) + the `nixci` host; stamps `configurationRevision`. The gate builds the runner pin, the health publisher's every verdict through estate-lib's harness (`checks.x86_64-linux.health-publisher`) and the restart check (`checks.x86_64-linux.restart-loop-check`). |
 | `configuration.nix` | systemd-boot, NetworkManager (LAN primary, Wi-Fi failover — `modules/lan-wifi-failover.nix`), SSH over the mesh only — the LAN side, docker0 included, takes udp/51820 and nothing else (manamesh ADR-0068 #6), and nothing is forwarded that no rule allows: FORWARD's policy is DROP (#11) — root's console password as the physical way in, sops, NetBird agent, docker. |
 | `hardware-configuration.nix` | Hand-authored from a live audit (Alder Lake-N AHCI, r8169 GbE, UEFI). |
 | `disko.nix` | Wipes the SATA SSD: 1 GiB ESP + ext4 root. Stateless box — nothing to back up. |
@@ -42,7 +42,7 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `modules/gate-image.nix` | The gate's JOB IMAGE as a nix build of this repo's nixpkgs: static busybox, bash and nix copied outside `/nix`, no store layers, fixed tag `forge-gate:nix` (manamesh [[gate-image-nix-cache]]). |
 | `modules/ci-images.nix` | The loader: docker-loads the job image onto this box's daemon at every converge under its fixed tag (manamesh's `hosts/msa2/ci-images.nix` mold, same option and unit names). |
 | `modules/forge-gate-nix-gc.nix` | The forge-gate runner's `/nix` cache volume: created non-empty by the box (never image-seeded), a root per manamesh pipeline, `nix-collect-garbage` weekly through the loaded image; one JSON receipt. |
-| `modules/health-publisher.nix` | Dead-man's-switch push to Gatus every 5 min: disk, failed units, `gitlab-runner` active, the forge registration via `runners/verify`, and the gate cache collector's timer + receipt age. |
+| `modules/health-publisher.nix` | Dead-man's-switch push to Gatus every 5 min: disk, failed units, units systemd keeps restarting, `gitlab-runner` active, the forge registration via `runners/verify`, and the gate cache collector's timer + receipt age. A unit restarted 3 or more times within 30 minutes of this boot is named (`<unit>-restarted-<n>x-in-30min`, estate-lib's `restart-loop-check.nix`, manamesh ADR-0033); a read it cannot make is said — `failed-units-unread`, `root-disk-unread`, `restarts-unread`, `gate-gc-receipt-unread`, and `gate-gc-receipt-absent` for a receipt that is not there — never pushed as none. |
 | `modules/lan-facts.nix` | This box's firewall as netfilter holds it — both families' filter tables, raw, null when unread — written every 5 min and at each switch to `/run/lan-facts/filter.json` and served read-only on wt0:8733 for msa2's LAN-side read-back, which walks it with manamesh's gate rule and reds `hosts_lan-accept` on a door (manamesh ADR-0068 #9; mesh grant `srv_acc_nixci_facts_tcp`, msa2 only). |
 | `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` from msa2's GitLab (read-only deploy token over the mesh) + `nixos-rebuild switch` on new rev. |
 | `modules/estate-gc.nix` | Weekly GC, Mon 02:30 (manamesh ADR-0079): generations 30d + keep-2 floor, store GC, receipt + Gatus `gc_nixci-gc` verdict; the docker phase on since 2026-09-04 (the loaded job image is the keep-set, pulled job images ride the 90 d belt). |
@@ -130,9 +130,11 @@ it built under `/nix/var/nix/gcroots/gate/<sha>/<host>`; `forge-gate-nix-gc.time
 02:30, after the estate GC) keeps the newest six pipeline root dirs and runs
 `nix-collect-garbage` *through the loaded image* (`docker run --rm -v <volume>:/nix
 forge-gate:nix`), deferring while any `runner-*` container is live. The receipt is
-`/var/lib/forge-gate-nix-gc/receipt.json`; there is no Gatus row — a failed run is a failed
-unit on `hosts_nixci`, and the publisher reds `gate-gc-timer-*` / `gate-gc-overdue` (eight
-days) for a collector that stopped firing. Reset lever: `docker volume rm` with the runner
+`/var/lib/forge-gate-nix-gc/receipt.json` (`manamesh.forgeGateCache.receipt`, the one spelling
+the collector and the publisher read); there is no Gatus row — a failed run is a failed unit
+on `hosts_nixci`, and the publisher reds `gate-gc-timer-*` / `gate-gc-overdue` (eight days)
+for a collector that stopped firing, and `gate-gc-receipt-absent` / `-unread` for a receipt it
+cannot find or read. Reset lever: `docker volume rm` with the runner
 stopped, priced at one cold run — and a cold run is the box's heaviest job class: nix's
 own realisation state scales with the number of missing paths (measured 2026-09-04: killed
 at 5g with 4.9 GB anonymous memory, 7.2 GiB after 829 builds under 8g). The runner is
