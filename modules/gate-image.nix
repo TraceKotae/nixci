@@ -25,8 +25,10 @@
 #                        script calls bare. Every tool a gate job needs beyond that comes from
 #                        the repo's own nixpkgs via `nix shell --inputs-from .` (manamesh
 #                        ci/forge-gate.yml's TOOL DISCIPLINE) — git included, on purpose:
-#                        pkgsStatic.gitMinimal is not Hydra-cached at the pin, and the image
-#                        needs no git (nix reads the checkout through libgit2).
+#                        pkgsStatic.gitMinimal is not Hydra-cached at the pin. nix reads the
+#                        checkout through libgit2, but it runs `git` to fetch a git input
+#                        (estate-lib, manamesh ADR-0096), so a gate that evaluates one puts its
+#                        own nixpkgs' git on PATH first (manamesh [[gate-git-input-fetch]]).
 #   /bin/nix (+ links)   nixStatic — nix and its subcommand names. The version is THIS repo's
 #                        nixpkgs, so it moves on every press with this box's flake.lock; the
 #                        estate's receipt names it through the `siblings:` clause.
