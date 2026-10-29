@@ -195,6 +195,13 @@ in
   sops.secrets.forgepi-runner-env = {
     sopsFile = ../secrets/forge-runners.yaml;
   };
+  # The PATH check in this system's build (estate-lib's unit-path-module.nix) reads every shell
+  # text a unit runs. NixOS's gitlab-runner module sources each runner's registration file in its
+  # configure script, and no build holds a secret, so the check cannot read either — said here,
+  # per file, where the files are declared.
+  manamesh.unitPath.ok."gitlab-runner.service" = lib.genAttrs
+    (map (s: config.sops.secrets.${s}.path) [ "forge-runner-env" "forgepi-runner-env" ])
+    (_: "a runner's registration, a secret env file of assignments the module sources at run time; no build holds it");
 
   services.gitlab-runner = {
     enable = true;

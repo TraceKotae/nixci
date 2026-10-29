@@ -105,6 +105,20 @@
     checks.x86_64-linux.restart-loop-check =
       import "${estate-lib}/restart-loop-check.nix" { pkgs = nixpkgs.legacyPackages.x86_64-linux; };
 
+    # The shell the units run (estate-lib's unit-checks.nix, manamesh ADR-0096): the errexit
+    # lint over every unit script and this repo's .sh and .nix files, built here on x86 from the
+    # text evaluation gives — clean, and red as the seed alone with one seeded unit beside them;
+    # and the PATH check held to be one of the system's own checks, where the system's build runs it.
+    checks.x86_64-linux.unit-scripts =
+      (import "${estate-lib}/unit-checks.nix" { pkgs = nixpkgs.legacyPackages.x86_64-linux; }).errexit {
+        configurations = { inherit (self.nixosConfigurations) nixci; };
+        source = self;
+      };
+    checks.x86_64-linux.unit-path-declared =
+      (import "${estate-lib}/unit-checks.nix" { pkgs = nixpkgs.legacyPackages.x86_64-linux; }).pathDeclared {
+        configurations = { inherit (self.nixosConfigurations) nixci; };
+      };
+
     nixosConfigurations.nixci = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
@@ -154,6 +168,10 @@
         ./modules/ci-images.nix
         ./modules/forge-gate-nix-gc.nix
 
+        # The PATH check as one of this system's own checks (estate-lib, manamesh ADR-0096): the
+        # system's build — at this box's own switch, since the gate builds no system — fails on a
+        # unit that calls a program its PATH does not reach, before the box switches.
+        "${estate-lib}/unit-path-module.nix"
         # Stamp the running config's git revision so self-update's cheap check can compare
         # `git rev-parse HEAD` against `nixos-version --json .configurationRevision`.
         ({ self, ... }: {

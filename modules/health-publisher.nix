@@ -163,8 +163,9 @@ in
       # out a single transient blip rather than parking the train for an hour.
       # ⭐ -o /dev/null is LOAD-BEARING, not tidiness: a 200 body echoes the runner token
       # back (header). The HTTP code is the whole answer, so the body is never held at all.
-      # curl still emits the -w string on a network failure (http_code=000), so the `case`
-      # below has a total set of branches.
+      # curl still emits the -w string on a network failure (http_code=000), and a curl that
+      # fails is `unread`, never a number (manamesh's errexit lint), so the `case` below has a
+      # total set of branches.
       ef=${config.sops.secrets.forge-runner-env.path}
       furl=$(grep -E '^CI_SERVER_URL=' "$ef" | cut -d= -f2-) || furl=""
       ftok=$(grep -E '^CI_SERVER_TOKEN=' "$ef" | cut -d= -f2-) || ftok=""
@@ -175,11 +176,11 @@ in
       else
         code=$(curl -sS -m 20 --retry 2 --retry-delay 5 -o /dev/null -w '%{http_code}' \
           -X POST "''${furl}/api/v4/runners/verify" \
-          --data-urlencode "token=''${ftok}" 2>/dev/null) || code="000"
+          --data-urlencode "token=''${ftok}" 2>/dev/null) || code=unread
 
-        case "''${code:-000}" in
+        case "$code" in
           200) : ;; # registered, reachable, token good — a queued job has somewhere to land
-          ""|000)
+          ""|000|unread)
             # Cannot reach the forge at all. The gate runs against it, so from the estate's
             # point of view this is an outage even when the fault is on the forge's side —
             # and if the forge is down, a parked train is correct anyway.
@@ -209,8 +210,8 @@ in
       # Its path is the collector's own option, never typed here.
       gr_receipt=${config.manamesh.forgeGateCache.receipt}
       if [ -e "$gr_receipt" ]; then
-        gmt=$(stat -c %Y "$gr_receipt") || gmt=""
-        gnow=$(date +%s) || gnow=""
+        gmt=$(stat -c %Y "$gr_receipt") || gmt=unread
+        gnow=$(date +%s) || gnow=unread
         case "$gmt:$gnow" in
           :* | *: | *[!0-9:]*) err="''${err}gate-gc-receipt-unread," ;;
           *) if [ $((gnow - gmt)) -gt $((8 * 86400)) ]; then err="''${err}gate-gc-overdue,"; fi ;;
