@@ -195,30 +195,11 @@ in
         esac
       fi
 
-      # --- the gate cache's collector (modules/forge-gate-nix-gc.nix) -------------------
+      # --- the gate cache's collector (estate-lib's nix-cache-volume.nix) -----------------
       # No Gatus row of its own (Daniel, 2026-09-04): a FAILED run is a failed unit and is
-      # already in the count above; what nothing else would catch is a timer that stops
-      # firing (a dead timer frees nothing and reds nothing) and a run that never wrote a
-      # receipt again — so read the timer's state and the receipt's age here. Eight days:
-      # the weekly cadence plus a day, the ADR-0079 overdue rule. Every read guarded — the
-      # rule at the top of this script.
-      gt=$(systemctl is-active forge-gate-nix-gc.timer) || gt="''${gt:-unknown}"
-      [ "''${gt:-unknown}" != "active" ] && err="''${err}gate-gc-timer-''${gt:-unknown},"
-      # The receipt's age is read or said: one that cannot be read is `gate-gc-receipt-unread`,
-      # never a fresh one, and none at all is `gate-gc-receipt-absent` — every run writes one
-      # (weekly since 2026-09-04, Persistent), so none means the collector stopped writing it.
-      # Its path is the collector's own option, never typed here.
-      gr_receipt=${config.manamesh.forgeGateCache.receipt}
-      if [ -e "$gr_receipt" ]; then
-        gmt=$(stat -c %Y "$gr_receipt") || gmt=unread
-        gnow=$(date +%s) || gnow=unread
-        case "$gmt:$gnow" in
-          :* | *: | *[!0-9:]*) err="''${err}gate-gc-receipt-unread," ;;
-          *) if [ $((gnow - gmt)) -gt $((8 * 86400)) ]; then err="''${err}gate-gc-overdue,"; fi ;;
-        esac
-      else
-        err="''${err}gate-gc-receipt-absent,"
-      fi
+      # already in the count above; the collector's module says what nothing else would
+      # catch, a timer that stopped firing and a receipt too old, absent or unread.
+      ${config.manamesh.nixCacheVolume.publisherCheck}
 
       if [ -z "$err" ]; then ok=true; else ok=false; fi
 

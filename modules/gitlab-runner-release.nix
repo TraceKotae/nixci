@@ -2,7 +2,7 @@
 # modules/gitlab-runner-release.nix — this box's gitlab-runner daemon as GitLab's OWN release
 # binary, pinned here and moved by the estate press (manamesh [[gitlab-runner-floor]] part 2,
 # Daniel's call of 2026-10-27). A package, not a module: forge-runners.nix hands it to
-# services.gitlab-runner.package, the way it builds the job image from gate-image.nix.
+# services.gitlab-runner.package, the way it builds the job image from estate-lib's gate-image.nix.
 #
 # WHY NOT NIXPKGS. This one daemon gates both GitLab instances, and the press moves GitLab
 # only as far as the running runner allows (same major, at most two minors behind). nixpkgs

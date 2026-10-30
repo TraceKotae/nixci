@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, estate-lib, ... }:
 # The GitLab gate runners — manamesh ADR-0070 §5 as revised 2026-08-08: nixci is the
 # estate's ONE architecture gate box, running two runner entries against two instances:
 #
@@ -56,23 +56,23 @@
 #     volume was a SNAPSHOT of the first image that mounted it (docker seeds an empty named
 #     volume from the image's own /nix), so the moved image's /bin/sh dangled under it and
 #     eleven manamesh gate jobs died at the runner's own shell probe with `shell not found`.
-# Now the default job image is `forge-gate:nix` — modules/gate-image.nix, static tools
+# Now the default job image is `forge-gate:nix` — estate-lib's gate-image.nix, static tools
 # copied OUTSIDE /nix, no store layers, its nix THIS repo's nixpkgs, docker-loaded by
 # modules/ci-images.nix at every converge — so the volume can never hide it, and the volume
-# (modules/forge-gate-nix-gc.nix) is created non-empty by the box, rooted per pipeline by
+# (estate-lib's nix-cache-volume.nix) is created non-empty by the box, rooted per pipeline by
 # manamesh's flake-check and collected weekly. A job that names no `image:` gets the box's
 # build; that is every architecture gate since 2026-09-04. The estate press moves this
 # box's flake.lock, so the gate's nix version now moves on every press and is named in the
 # receipt's `siblings:` clause — one home, moved by the machinery.
 let
   # The default job image: this box's own build, loaded under a FIXED tag (header addendum;
-  # modules/gate-image.nix is the recipe, modules/ci-images.nix the loader). One value, read
+  # estate-lib's gate-image.nix is the recipe, modules/ci-images.nix the loader). One value, read
   # by the runner entries, the loader and the cache module — never spelled twice.
-  gateImageDrv = import ./gate-image.nix { inherit pkgs lib; };
+  gateImageDrv = import "${estate-lib}/gate-image.nix" { inherit pkgs; };
   gateImage = "${gateImageDrv.imageName}:${gateImageDrv.imageTag}";
 
   # forge-gate's persistent /nix cache (the header's child-7 decision, on its new terms —
-  # modules/forge-gate-nix-gc.nix). A NAMED volume, never a host bind path (a named volume
+  # estate-lib's nix-cache-volume.nix). A NAMED volume, never a host bind path (a named volume
   # is the runner's own idiom and the GC module addresses it by name). UNKEYED since
   # 2026-09-04: the name no longer carries a nix version because the job image keeps
   # nothing under /nix and the volume is only a cache — forge-gate-nix-volume.service
@@ -182,11 +182,12 @@ let
 in
 {
   # The image the entries below default to, loaded at every converge (modules/ci-images.nix),
-  # and the cache volume's owner (modules/forge-gate-nix-gc.nix) — both read the one value.
+  # and the cache volume's owner (estate-lib's nix-cache-volume.nix) — both read the one value.
   manamesh.ciImages = [ gateImageDrv ];
-  manamesh.forgeGateCache = {
+  manamesh.nixCacheVolume = {
     volume = gateNixVolume;
     image = gateImage;
+    runnerUnit = "gitlab-runner";
   };
 
   sops.secrets.forge-runner-env = {
@@ -249,7 +250,7 @@ in
       # The one non-ephemeral entry (header: the child-7 decision, on the addendum's
       # terms). dockerDisableCache still kills the runner's IMPLICIT cache volumes; this
       # explicit /nix volume is the single deliberate exception to "no state between runs"
-      # on this box — a cache only, never a failure mode (modules/forge-gate-nix-gc.nix).
+      # on this box — a cache only, never a failure mode (estate-lib's nix-cache-volume.nix).
       forge-gate = mkGate "forge-runner-env" 2 // {
         dockerVolumes = [ "${gateNixVolume}:/nix" ];
       };

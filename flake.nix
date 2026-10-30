@@ -52,7 +52,7 @@
         substitutions = [
           { from = box.sops.secrets.gatus-push-token.path; to = "$STUB_DIR/token"; }
           { from = box.sops.secrets.forge-runner-env.path; to = "$STUB_DIR/runner-env"; }
-          { from = box.manamesh.forgeGateCache.receipt; to = "$STUB_DIR/receipt.json"; }
+          { from = box.manamesh.nixCacheVolume.receipt; to = "$STUB_DIR/receipt.json"; }
         ];
         stubs = {
           curl = ''
@@ -91,14 +91,14 @@
           { name = "the runner's env file unreadable — said"; setup = "rm runner-env";
             push = "${at}success=false&error=forge-runner-env-unreadable,"; }
           { name = "the collector's timer stopped"; env.STUB_GC_TIMER = "inactive";
-            push = "${at}success=false&error=gate-gc-timer-inactive,"; }
+            push = "${at}success=false&error=forge-gate-nix-gc-timer-inactive,"; }
           { name = "the receipt nine days old — overdue";
             setup = "touch -d @$(( $(date +%s) - 9 * 86400 )) receipt.json";
-            push = "${at}success=false&error=gate-gc-overdue,"; }
+            push = "${at}success=false&error=forge-gate-nix-gc-overdue,"; }
           { name = "no receipt — said, never read as a fresh one"; setup = "rm receipt.json";
-            push = "${at}success=false&error=gate-gc-receipt-absent,"; }
+            push = "${at}success=false&error=forge-gate-nix-gc-receipt-absent,"; }
           { name = "the receipt's age unreadable — said"; env.STUB_STAT = "fail";
-            push = "${at}success=false&error=gate-gc-receipt-unread,"; }
+            push = "${at}success=false&error=forge-gate-nix-gc-receipt-unread,"; }
         ];
       };
     # The restart check's own verdicts, against this repo's nixpkgs.
@@ -164,9 +164,10 @@
 
         # The gate runner's job image, a nix build of this box's nixpkgs, docker-loaded at
         # every converge; and its /nix cache volume — created non-empty by the box and
-        # collected weekly (manamesh [[gate-image-nix-cache]], 2026-09-04).
+        # collected weekly (manamesh [[gate-image-nix-cache]], 2026-09-04). The recipe and the
+        # volume's module are estate-lib's since msa2 runs them too (manamesh ADR-0096).
         ./modules/ci-images.nix
-        ./modules/forge-gate-nix-gc.nix
+        "${estate-lib}/nix-cache-volume.nix"
 
         # The PATH check as one of this system's own checks (estate-lib, manamesh ADR-0096): the
         # system's build — at this box's own switch, since the gate builds no system — fails on a

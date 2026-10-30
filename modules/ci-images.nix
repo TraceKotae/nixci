@@ -7,7 +7,7 @@
 #
 # The runner's docker executor creates every job container on THIS host's daemon, so the
 # rendezvous is one oneshot unit: at every converge it streams each declared image into the
-# daemon under the image's FIXED tag (modules/gate-image.nix: `forge-gate:nix`), and the
+# daemon under the image's FIXED tag (estate-lib's gate-image.nix: `forge-gate:nix`), and the
 # runner names that tag as its default image with `if-not-present` (forge-runners.nix). The
 # tag is a moving pointer in the daemon; the pin is the deployed generation; rollback is the
 # previous generation's loader (its script is a store path and runs by hand, too).
@@ -62,7 +62,7 @@ in
   config = lib.mkIf (cfg != [ ]) {
     assertions = map (drv: {
       assertion = builtins.match "[0-9a-z]{32}" drv.imageTag == null;
-      message = "manamesh.ciImages: ${drv.imageName} has a content-derived tag (${drv.imageTag}) — a job image declares a fixed `tag` (modules/gate-image.nix), or the runner names an image that vanishes at the next rebuild";
+      message = "manamesh.ciImages: ${drv.imageName} has a content-derived tag (${drv.imageTag}) — a job image declares a fixed `tag` (estate-lib's gate-image.nix), or the runner names an image that vanishes at the next rebuild";
     }) cfg;
 
     systemd.services.manamesh-ci-images = {

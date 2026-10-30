@@ -20,7 +20,7 @@
 # validation image by digest, the runner helper) ride the belt and re-pull when a job
 # needs them, and the dead ones — measured 2026-09-04: six old kestras and nine renovates,
 # ~60 GB — leave as they cross 90 days. The volume the gate mounts over /nix is NOT this
-# phase's business (volumes are never pruned, ADR-0079): modules/forge-gate-nix-gc.nix
+# phase's business (volumes are never pruned, ADR-0079): estate-lib's nix-cache-volume.nix
 # collects INSIDE it. Before this the phase was off because nothing here declared an
 # image and the walk would have held on an empty keep-set.
 #

@@ -23,7 +23,7 @@
 # (ADR-0073, 2026-08-18; renovate.json deleted 2026-08-22 — manamesh
 # [[update-one-press]]'s remnant sweep). Since 2026-09-04 this is the LAST nixos/nix hand
 # pin in the estate's gates: the forge-gate runner's own image is this box's build
-# (modules/gate-image.nix) and every repo gated there names no image, but THIS gate runs
+# (estate-lib's gate-image.nix) and every repo gated there names no image, but THIS gate runs
 # on msa2's lane, which loads no such image yet — manamesh [[nixci-own-gate-loaded-image]]
 # retires the line when it does.
 
