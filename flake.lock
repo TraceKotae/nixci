@@ -23,11 +23,11 @@
     "estate-lib": {
       "flake": false,
       "locked": {
-        "lastModified": 1793398693,
-        "narHash": "sha256-ki1Fxo6OehDaH+gJ1VY73906hk9lr1fvUtPfqh8EWH0=",
+        "lastModified": 1793400655,
+        "narHash": "sha256-GnFPfuzwu3XJ/lSwKXOvxnMt9sqAM9pKqJS809N2iEw=",
         "ref": "main",
-        "rev": "79a4bdccc9571005cb223d0f0a2ad3e400c9a1af",
-        "revCount": 10,
+        "rev": "abf16063e28fe47740cde80c595cb49b9979ec70",
+        "revCount": 11,
         "type": "git",
         "url": "https://gitlab.manamesh.org/architecture/estate-lib"
       },
@@ -39,11 +39,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1793015021,
-        "narHash": "sha256-Ee5BWo8sh3pGt70QUdRajnaginqFmWvrtdBc4gJzhks=",
+        "lastModified": 1793294725,
+        "narHash": "sha256-loLMnbbS4KhmG2ln9EY6f0YMNCA273Yx02oWYQ9IMeE=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "718f670e845328e9c2cecdd832835712b2cbd065",
+        "rev": "6f06d204d8f2d8761d9da78778745974a3216381",
         "type": "github"
       },
       "original": {
