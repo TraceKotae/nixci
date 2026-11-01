@@ -42,7 +42,8 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `modules/ci-images.nix` | The loader: docker-loads the job image onto this box's daemon at every converge under its fixed tag (manamesh's `hosts/msa2/ci-images.nix` mold, same option and unit names). |
 | `modules/health-publisher.nix` | Dead-man's-switch push to Gatus every 5 min: disk, failed units, units systemd keeps restarting, `gitlab-runner` active, the forge registration via `runners/verify`, and the gate cache collector's timer + receipt age. A unit restarted 3 or more times within 30 minutes of this boot is named (`<unit>-restarted-<n>x-in-30min`, estate-lib's `restart-loop-check.nix`, manamesh ADR-0033); a read it cannot make is said — `failed-units-unread`, `root-disk-unread`, `restarts-unread`, `forge-gate-nix-gc-receipt-unread`, and `forge-gate-nix-gc-receipt-absent` for a receipt that is not there — never pushed as none. |
 | `modules/lan-facts.nix` | This box's firewall as netfilter holds it — both families' filter tables, raw, null when unread — written every 5 min and at each switch to `/run/lan-facts/filter.json` and served read-only on wt0:8733 for msa2's LAN-side read-back, which walks it with manamesh's gate rule and reds `hosts_lan-accept` on a door (manamesh ADR-0068 #9; mesh grant `srv_acc_nixci_facts_tcp`, msa2 only). |
-| `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` from msa2's GitLab (read-only deploy token over the mesh) + `nixos-rebuild switch` on new rev. |
+| `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` from msa2's GitLab (read-only deploy token over the mesh) + `nixos-rebuild switch` on new rev, then the kernel's check below. |
+| `modules/kernel-reboot.nix` | Boots the kernel the box has installed, with one try at it, when no job is running; `panic=10` and `boot.panic_on_fail`; pushes `reboot_nixci` (*Its kernel*, below). |
 | `modules/estate-gc.nix` | Weekly GC, Mon 02:30 (manamesh ADR-0079): generations 30d + keep-2 floor, store GC, receipt + Gatus `gc_nixci-gc` verdict; the docker phase on since 2026-09-04 (the loaded job image is the keep-set, pulled job images ride the 90 d belt). |
 | `secrets/nixci.yaml` | sops ciphertext: NetBird setup key + Wi-Fi PSK env (`wifi-psk-env`: this box's own key on HouseWiFi, the estate boxes' own Wi-Fi — VLAN 36, bound to its Wi-Fi MAC; the controller holds the same, manamesh `control/lan`). (`github-runner-pat` and the retired `nixci-deploy-key` were swept out 2026-08-10.) |
 | `secrets/gitlab.yaml` | sops ciphertext: the self-update deploy-token pair (username + secret). |
@@ -65,7 +66,8 @@ stopped). **Package updates**: the estate press resolves this repo (manamesh
 `nix flake update` here and lands it as its own gated, sha-pinned MR on msa2's
 lane. (The press-fired Renovate pair lane this replaced retired 2026-08-18, ADR-0073;
 its renovate.json here was deleted 2026-08-22.) A switch may interrupt in-flight CI
-jobs — up to two, the runner's `concurrent` — accepted, re-run them.
+jobs — up to two, the runner's `concurrent` — accepted, re-run them. A switch never changes the
+running kernel; *Its kernel*, below, does that.
 
 **The runner is GitLab's own release binary** (since 2026-10-27, manamesh
 [[gitlab-runner-floor]]): `modules/gitlab-runner-release.nix` pins its version and
@@ -83,6 +85,38 @@ Secret rotation: edit the sops file with the admin recipients in `.sops.yaml`,
 merge — the timer delivers it. Plaintext staging only ever in the session
 scratchpad, never in this checkout (Nextcloud-synced tree).
 
+## Its kernel
+
+A switch never changes the running kernel, so at the end of each self-update tick whose fetch passed,
+`nixci-kernel-reboot` compares the kernel, initrd and modules the box booted with the ones installed
+(manamesh ADR-0097's amendment). When they differ and no container is running, it gives the new one
+**one try**: the newest generation that boots the running kernel becomes the default, the new one
+boots once, the runner finishes what it holds and takes nothing new, and the box reboots. A job that
+arrives meanwhile waits in GitLab's queue, for about 40 s. Once a tick on the new kernel has fetched
+over the mesh with the runner running, the default is cleared.
+
+A panic or a failed initrd resets the box and lands back on the running kernel, with nobody there.
+Each kernel gets one try, so a fallback is not undone 15 minutes later. No reboot starts without the
+one try set and read back. Its journal says which way every tick went:
+`journalctl -u nixci-kernel-reboot`.
+
+Gatus's `reboot_nixci` follows the estate's reboot rows: pushed only while a debt exists, green under
+24 h, paged at the second red, one green when the debt ends. `<k>` is the installed kernel:
+
+| The row says | It means | What to do |
+|---|---|---|
+| green | Nothing owed, or the debt is under 24 h: the reboot comes at the next idle tick | Nothing |
+| `<k>-unbooted-<n>h` | Installed that long, and a container was running or docker unread at every tick | See what is running |
+| `<k>-tried-running-<other>` | It was tried and the box is on `<other>`: it fell back, the reboot was refused, or someone chose `<other>` at the console | Break-glass, below; a newer kernel gets its own try |
+| `<k>-no-boot-entry` | The installed generation's entry is not on the ESP | No reboot starts. A new entry scheme (26.11's) means this unit retires, manamesh [[boot-counting]] |
+| `<k>-no-fallback-entry` | No entry on the ESP boots the running kernel: more than 10 landings since it did | No reboot starts. A hand reboot pays it, with no net |
+| `<k>-one-try-unset` | The loader's variables could not be set or did not read back | No reboot starts; the next tick tries again |
+| `kernel-default-stuck` | On the new kernel, but the default could not be cleared | `bootctl set-default ""` |
+| `<k>-tried-unread`, `kernel-facts-unread`, `kernel-default-unread` | A read it needed failed | The journal names it |
+
+A box that never comes back is `hosts_nixci`'s missed heartbeat, which pages at about 22 minutes. This
+unit retires when manamesh [[boot-counting]] reaches this box: 26.11's systemd-boot counts boots itself.
+
 ## Break-glass
 
 - **No LAN door.** The box takes the mesh's port from the LAN and nothing else — no
@@ -94,6 +128,13 @@ scratchpad, never in this checkout (Nextcloud-synced tree).
   every password. Rescue and emergency mode ask for the same password.
 - **Bad generation:** the systemd-boot menu at the console boots an older one, no login
   needed; from a shell, `nixos-rebuild switch --rollback`.
+- **A new kernel that hangs or has no network:** nothing resets it, but no monitor or keyboard is
+  needed: hold the power button, press it again, and the next boot takes the default, which is the
+  kernel it ran before. A panic or a failed initrd gets there by itself. The default stays on the old
+  kernel through later boots, and the box stays there, red on `reboot_nixci`, until a newer kernel
+  lands.
+- **To boot a kernel that was tried, by hand:** `bootctl set-oneshot nixos-generation-<N>.conf`,
+  `systemctl reboot`. If it comes up healthy, the next tick clears the default and the row resolves.
 - **Gate wedged:** the gate's recovery is manamesh ADR-0070 §7 — over the mesh, or at
   this console.
 

@@ -18,14 +18,15 @@
 #
 # A switch may restart the runner services mid-job and fail that CI run — accepted:
 # config/lock changes land rarely, and a failed run is a manual re-run. Rollback =
-# previous generation (a failed switch keeps the old one; a non-booting kernel
-# falls back via the systemd-boot menu).
+# previous generation (a failed switch keeps the old one). A switch never changes the
+# running kernel: at the end of each tick modules/kernel-reboot.nix boots an installed
+# one, with one try at it, when no job is running.
 let
   repoDir = "/var/lib/nixci/repo";
   repoUrl = "https://gitlab.manamesh.org/manamesh/nixci.git";
   update = pkgs.writeShellApplication {
     name = "nixci-self-update";
-    runtimeInputs = [ pkgs.git pkgs.jq pkgs.nixos-rebuild pkgs.nix ];
+    runtimeInputs = [ pkgs.git pkgs.jq pkgs.nixos-rebuild pkgs.nix config.systemd.package ];
     text = ''
       # nixos-version is a system-profile script, not a package binary — and
       # writeShellApplication sandboxes PATH to runtimeInputs (caught live on the
@@ -52,12 +53,16 @@ let
 
       target=$(git -C ${repoDir} rev-parse HEAD)
       current=$(nixos-version --json | jq -r '.configurationRevision // "unknown"')
-      if [ "$target" = "$current" ]; then
-        exit 0
+      if [ "$target" != "$current" ]; then
+        echo "switching to $target (running: $current)"
+        nixos-rebuild switch --flake ${repoDir}#nixci
       fi
 
-      echo "switching to $target (running: $current)"
-      nixos-rebuild switch --flake ${repoDir}#nixci
+      # Every tick whose fetch passed, a no-op's too: a reboot deferred behind a running job is
+      # retried here (modules/kernel-reboot.nix). Started and waited for, so no tick and no switch
+      # overlaps it. That unit's failure is its own: a failed unit hosts_nixci counts.
+      systemctl start nixci-kernel-reboot.service \
+        || echo "nixci-kernel-reboot did not finish cleanly: its journal says why (a reboot it started also lands here)"
     '';
   };
 in
