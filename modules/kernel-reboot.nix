@@ -33,7 +33,8 @@
 # The default is cleared only once a tick has fetched over the mesh on the new kernel with the runner
 # running. RETIRES at 26.11: boot.loader.systemd-boot.bootCounting does this, and renames the entries
 # this finds by name, so until then this refuses (`-no-boot-entry`) rather than rebooting without a
-# net (manamesh [[boot-counting]]).
+# net (manamesh [[boot-counting]]). Fired on this box 2026-11-02: an entry with no `init=` panicked
+# 2.5 s into its boot and was back on the running kernel, 59 s dark (a clean reboot is 33 s).
 #
 # THE DRAIN. SIGQUIT makes the runner finish what it holds and take nothing new, and it is sent only
 # on this path, so a switch and the reaper's poweroff stop the runner as they always did. It closes

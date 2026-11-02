@@ -95,10 +95,11 @@ boots once, the runner finishes what it holds and takes nothing new, and the box
 arrives meanwhile waits in GitLab's queue, for about 40 s. Once a tick on the new kernel has fetched
 over the mesh with the runner running, the default is cleared.
 
-A panic or a failed initrd resets the box and lands back on the running kernel, with nobody there.
-Each kernel gets one try, so a fallback is not undone 15 minutes later. No reboot starts without the
-one try set and read back. Its journal says which way every tick went:
-`journalctl -u nixci-kernel-reboot`.
+A panic or a failed initrd resets the box and lands back on the running kernel, with nobody there:
+59 s dark when it was fired on purpose on 2026-11-02, against 33 s for a clean reboot. Each kernel gets
+one try, so a fallback is not undone 15 minutes later. No reboot starts without the one try set and
+read back. Its journal says which way every tick went: `journalctl -u nixci-kernel-reboot`. A boot that
+fell back wrote no journal of its own, and its panic's last lines are in `/var/lib/systemd/pstore`.
 
 Gatus's `reboot_nixci` follows the estate's reboot rows: pushed only while a debt exists, green under
 24 h, paged at the second red, one green when the debt ends. `<k>` is the installed kernel:
@@ -135,6 +136,7 @@ unit retires when manamesh [[boot-counting]] reaches this box: 26.11's systemd-b
   lands.
 - **To boot a kernel that was tried, by hand:** `bootctl set-oneshot nixos-generation-<N>.conf`,
   `systemctl reboot`. If it comes up healthy, the next tick clears the default and the row resolves.
+- **To drill the fallback:** manamesh's `docs/runbook-reboot-round.md`, *One try at a new kernel*.
 - **Gate wedged:** the gate's recovery is manamesh ADR-0070 §7 — over the mesh, or at
   this console.
 
