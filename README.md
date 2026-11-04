@@ -42,7 +42,7 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `modules/ci-images.nix` | The loader: docker-loads the job image onto this box's daemon at every converge under its fixed tag (manamesh's `hosts/msa2/ci-images.nix` mold, same option and unit names). |
 | `modules/health-publisher.nix` | Dead-man's-switch push to Gatus every 5 min: disk, failed units, units systemd keeps restarting, `gitlab-runner` active, the forge registration via `runners/verify`, and the gate cache collector's timer + receipt age. A unit restarted 3 or more times within 30 minutes of this boot is named (`<unit>-restarted-<n>x-in-30min`, estate-lib's `restart-loop-check.nix`, manamesh ADR-0033); a read it cannot make is said — `failed-units-unread`, `root-disk-unread`, `restarts-unread`, `forge-gate-nix-gc-receipt-unread`, and `forge-gate-nix-gc-receipt-absent` for a receipt that is not there — never pushed as none. |
 | `modules/lan-facts.nix` | This box's firewall as netfilter holds it — both families' filter tables, raw, null when unread — written every 5 min and at each switch to `/run/lan-facts/filter.json` and served read-only on wt0:8733 for msa2's LAN-side read-back, which walks it with manamesh's gate rule and reds `hosts_lan-accept` on a door (manamesh ADR-0068 #9; mesh grant `srv_acc_nixci_facts_tcp`, msa2 only). |
-| `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` from msa2's GitLab (read-only deploy token over the mesh) + `nixos-rebuild switch` on new rev, then the kernel's check below. |
+| `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` from msa2's GitLab (read-only deploy token over the mesh) + `nixos-rebuild switch` on new rev, then the kernel's check below. The pull is estate-lib's `press-note-fetch`, which ends a tick clean while a press has said msa2's GitLab is away. |
 | `modules/kernel-reboot.nix` | Boots the kernel the box has installed, with one try at it, when no job is running; `panic=10` and `boot.panic_on_fail`; pushes `reboot_nixci` (*Its kernel*, below). |
 | `modules/estate-gc.nix` | Weekly GC, Mon 02:30 (manamesh ADR-0079): generations 30d + keep-2 floor, store GC, receipt + Gatus `gc_nixci-gc` verdict; the docker phase on since 2026-09-04 (the loaded job image is the keep-set, pulled job images ride the 90 d belt). |
 | `secrets/nixci.yaml` | sops ciphertext: NetBird setup key + Wi-Fi PSK env (`wifi-psk-env`: this box's own key on HouseWiFi, the estate boxes' own Wi-Fi — VLAN 36, bound to its Wi-Fi MAC; the controller holds the same, manamesh `control/lan`). (`github-runner-pat` and the retired `nixci-deploy-key` were swept out 2026-08-10.) |
@@ -58,6 +58,11 @@ at :14/:29/:44/:59 UTC, phase-locked *behind* msa2's estate-cache builder (:07/1
 manamesh ADR-0060, which prebuilds this repo's main from the same GitLab origin),
 so a new rev is virtually always already served warm from the cache — and switches
 when `main` moves. (Plus `OnBootSec=2min`, to converge fast after a reboot.)
+**A press takes that origin away** (msa2's GitLab, ~14 min for its backups and reboot) **and says
+so**: the fetch is estate-lib's `press-note-fetch` — 5 tries 30 s apart, and when every try fails, a
+tick that ends clean only while gitlab.manamesh.org does not answer and the press's note on this
+repo's `press-note/away` branch, fetched on an earlier tick, holds. Any other failure fails the unit
+and reds `hosts_nixci`, as before (manamesh [[forgepi-self-update-round-retry]]).
 Changes arrive as MRs gated on msa2's `manamesh-ci` lane — a broken runner here
 structurally cannot block its own fix (the un-wedge property, demonstrated at the
 move: this very change gated green with the box's runner service deliberately

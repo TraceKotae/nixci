@@ -1,4 +1,4 @@
-{ config, pkgs, lib, ... }:
+{ config, pkgs, lib, estate-lib, ... }:
 # Unattended GitOps self-update — origin is msa2's GitLab since 2026-08-08 (manamesh
 # ADR-0070 §4 as revised, the forge-nixci-repo task): this box runs every OTHER
 # architecture repo's gate, so its own config is hosted AND gated by msa2 — the one
@@ -16,6 +16,16 @@
 # secrets/gitlab.yaml. Deploy tokens bypass user authorizations (proven at the
 # wallpi move), so this pull is immune to the GitLab-19 membership quirks.
 #
+# ⭐ A PRESS TAKES THIS ORIGIN AWAY, AND SAYS SO. The estate's press stops msa2's GitLab for its
+# backups and then reboots msa2 — about 14 minutes — and a tick inside that window failed this unit,
+# so hosts_nixci went red and paged on every press since 2026-08-26 and the press's last wait for
+# green held on it ([[forgepi-self-update-round-retry]]). The fetch is estate-lib's press-note.nix
+# now: 5 tries 30 s apart (a blip, GitLab's own short stops), and when every try fails, a DEFER —
+# exit 0, the next tick tries again — only while gitlab.manamesh.org does not answer and the note the
+# press left on this repo's `press-note/away` branch, fetched on an earlier tick, still holds. Any
+# other failure fails the unit by name, as before: this unit's quick red is the one alarm for a box
+# cut off from a source that is fine (Daniel, 2026-11-04: tell the units a press is running).
+#
 # A switch may restart the runner services mid-job and fail that CI run — accepted:
 # config/lock changes land rarely, and a failed run is a manual re-run. Rollback =
 # previous generation (a failed switch keeps the old one). A switch never changes the
@@ -24,9 +34,11 @@
 let
   repoDir = "/var/lib/nixci/repo";
   repoUrl = "https://gitlab.manamesh.org/manamesh/nixci.git";
+  # The press's note and the fetch that reads it, built with their check (estate-lib, ADR-0096).
+  pressNote = import "${estate-lib}/press-note.nix" { inherit pkgs; };
   update = pkgs.writeShellApplication {
     name = "nixci-self-update";
-    runtimeInputs = [ pkgs.git pkgs.jq pkgs.nixos-rebuild pkgs.nix config.systemd.package ];
+    runtimeInputs = [ pkgs.git pkgs.jq pkgs.nixos-rebuild pkgs.nix config.systemd.package pressNote ];
     text = ''
       # nixos-version is a system-profile script, not a package binary — and
       # writeShellApplication sandboxes PATH to runtimeInputs (caught live on the
@@ -48,7 +60,16 @@ let
       # the forge move and its origin still points at github.com — assert the
       # declared origin every tick, so this unit's config is the only truth.
       git -C ${repoDir} remote set-url origin ${repoUrl}
-      git -C ${repoDir} -c credential.helper="$helper" fetch origin main
+      # Three verdicts (estate-lib's press-note.nix): 0 fetched; 75 the origin is away and the
+      # press said so — this tick ends clean and the next one tries again; anything else failed,
+      # said by name above, and fails the unit as it always did.
+      rc=0
+      press-note-fetch ${repoDir} https://gitlab.manamesh.org/ -c credential.helper="$helper" || rc=$?
+      case $rc in
+        0) ;;
+        75) exit 0 ;;
+        *) exit "$rc" ;;
+      esac
       git -C ${repoDir} reset --hard origin/main
 
       target=$(git -C ${repoDir} rev-parse HEAD)
