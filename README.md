@@ -149,6 +149,13 @@ press's turns (Daniel, 2026-11-08: the one try, *"b"*):
   `hosts_nixci` counts; the press's own wait names the box. It pushes nothing to `reboot_nixci`: it keeps
   no debt clock, so no tick would ever turn a row it reddened green again.
 
+**Firing it by hand**, as before the press first drove it (2026-11-08): merge a commit whose squash
+message carries the marker as a line of its own — `Manamesh-Press: stage-only` — and the next tick stages
+it (`journalctl -u nixci-self-update`). From msa2, as root, `ssh -i /run/secrets/reboot_trigger_key
+reboottrigger@100.94.167.39 status` then shows `staged` and `staged_top`; the same with `reboot` starts
+the unit, and a minute later `status` reads a new `boot_id` with `booted` equal to `staged_top`; the tick
+after that writes `applied` and the stage's files go.
+
 Its journal says which way it went: `journalctl -u nixci-press-reboot`. A boot that fell back lands on
 the old generation while `staged` still names the press's: every tick then waits at the stage, the press
 has said red, and the way on is the break-glass below — or a newer press.
