@@ -42,8 +42,9 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `modules/ci-images.nix` | The loader: docker-loads the job image onto this box's daemon at every converge under its fixed tag (manamesh's `hosts/msa2/ci-images.nix` mold, same option and unit names). |
 | `modules/health-publisher.nix` | Dead-man's-switch push to Gatus every 5 min: disk, failed units, units systemd keeps restarting, `gitlab-runner` active, the forge registration via `runners/verify`, and the gate cache collector's timer + receipt age. A unit restarted 3 or more times within 30 minutes of this boot is named (`<unit>-restarted-<n>x-in-30min`, estate-lib's `restart-loop-check.nix`, manamesh ADR-0033); a read it cannot make is said — `failed-units-unread`, `root-disk-unread`, `restarts-unread`, `forge-gate-nix-gc-receipt-unread`, and `forge-gate-nix-gc-receipt-absent` for a receipt that is not there — never pushed as none. |
 | `modules/lan-facts.nix` | This box's firewall as netfilter holds it — both families' filter tables, raw, null when unread — written every 5 min and at each switch to `/run/lan-facts/filter.json` and served read-only on wt0:8733 for msa2's LAN-side read-back, which walks it with manamesh's gate rule and reds `hosts_lan-accept` on a door (manamesh ADR-0068 #9; mesh grant `srv_acc_nixci_facts_tcp`, msa2 only). |
-| `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` from msa2's GitLab (read-only deploy token over the mesh) + `nixos-rebuild switch` on new rev, then the kernel's check below. The pull is estate-lib's `press-note-fetch`, which ends a tick clean while a press has said msa2's GitLab is away. |
-| `modules/kernel-reboot.nix` | Boots the kernel the box has installed, with one try at it, when no job is running; `panic=10` and `boot.panic_on_fail`; pushes `reboot_nixci` (*Its kernel*, below). |
+| `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` from msa2's GitLab (read-only deploy token over the mesh) + `nixos-rebuild switch` on new rev, then the kernel's check below — or, when the press's stage marker is in what the tick brings, `nixos-rebuild boot` and a wait for the press's reboot (*How updates work*, below). The pull is estate-lib's `press-note-fetch`, which ends a tick clean while a press has said msa2's GitLab is away. |
+| `modules/kernel-reboot.nix` | Boots the kernel the box has installed, with one try at it, when no job is running; `panic=10` and `boot.panic_on_fail`; pushes `reboot_nixci` (*Its kernel*, below). Its second unit, `nixci-press-reboot`, boots the system the press staged, when the press asks (*The press's reboot*, below). |
+| `modules/press-lane.nix` | The press's reboot lane: msa2's press logs in as `reboottrigger` with its reboot-lane key, which can only ask `status` — the booted system, the boot id and the stage's files under `/var/lib/nixci/state` — or `reboot`, which starts `nixci-press-reboot` and returns. The lane is estate-lib's `reboot-lane.nix`, the press's on nas and kopia too; msa2 -> nixci:22 is manamesh's netbird `srv_acc_nixci_ssh_tcp`. |
 | `modules/estate-gc.nix` | Weekly GC, Mon 02:30 (manamesh ADR-0079): generations 30d + keep-2 floor, store GC, receipt + Gatus `gc_nixci-gc` verdict; the docker phase on since 2026-09-04 (the loaded job image is the keep-set, pulled job images ride the 90 d belt). |
 | `secrets/nixci.yaml` | sops ciphertext: NetBird setup key + Wi-Fi PSK env (`wifi-psk-env`: this box's own key on HouseWiFi, the estate boxes' own Wi-Fi — VLAN 36, bound to its Wi-Fi MAC; the controller holds the same, manamesh `control/lan`). (`github-runner-pat` and the retired `nixci-deploy-key` were swept out 2026-08-10.) |
 | `secrets/gitlab.yaml` | sops ciphertext: the self-update deploy-token pair (username + secret). |
@@ -63,6 +64,14 @@ so**: the fetch is estate-lib's `press-note-fetch` — 5 tries 30 s apart, and w
 tick that ends clean only while gitlab.manamesh.org does not answer and the press's note on this
 repo's `press-note/away` branch, fetched on an earlier tick, holds. Any other failure fails the unit
 and reds `hosts_nixci`, as before (manamesh [[forgepi-self-update-round-retry]]).
+**A press merge only stages** (manamesh ADR-0101, [[press-one-order]]): the estate press reboots every
+box in one order, this one right after msa2, and nothing may go live before its backups. Its squash
+message carries the stage marker (estate-lib's `press-note.nix`, `stageMarker`), and when the marker is
+anywhere in what a tick brings — the whole running..target range, so a commit on top of a press merge
+cannot take it live — the tick runs `nixos-rebuild boot` and writes `staged` and `staged_top` under
+`/var/lib/nixci/state`. Every tick after that stops at the stage, and the kernel's check waits too: the
+box reboots when the press says, not before. Booted into it, the tick writes `applied` and the stage's
+files go. A landing without the marker switches, as ever.
 Changes arrive as MRs gated on msa2's `manamesh-ci` lane — a broken runner here
 structurally cannot block its own fix (the un-wedge property, demonstrated at the
 move: this very change gated green with the box's runner service deliberately
@@ -122,6 +131,27 @@ Gatus's `reboot_nixci` follows the estate's reboot rows: pushed only while a deb
 
 A box that never comes back is `hosts_nixci`'s missed heartbeat, which pages at about 22 minutes. This
 unit retires when manamesh [[boot-counting]] reaches this box: 26.11's systemd-boot counts boots itself.
+
+## The press's reboot
+
+The press reaches this box through its reboot lane (`modules/press-lane.nix`): `status` while it waits for
+the stage, then `reboot`, which starts `nixci-press-reboot` and returns, and the press watches from msa2
+for a new boot id and the booted system equal to `staged_top`. The unit is the kernel's script with the
+press's turns (Daniel, 2026-11-08: the one try, *"b"*):
+
+- it waits out a self-update tick it lands inside, up to 45 min, then refuses;
+- with the kernel, initrd and modules changed, it gives the staged system **one try**, as above — but it
+  never defers for a running job: it drains it, as the tick does before its reboot;
+- with them unchanged a one try guards nothing, so it reboots plainly into the newest entry, which is
+  the staged system — after clearing a default only an earlier try of its own left, and refusing one set
+  by hand, or a pending one-shot entry, either of which the reboot would boot instead;
+- a kernel tried already, an entry missing, a fact it cannot read: it refuses, and its unit fails, which
+  `hosts_nixci` counts; the press's own wait names the box. It pushes nothing to `reboot_nixci`: it keeps
+  no debt clock, so no tick would ever turn a row it reddened green again.
+
+Its journal says which way it went: `journalctl -u nixci-press-reboot`. A boot that fell back lands on
+the old generation while `staged` still names the press's: every tick then waits at the stage, the press
+has said red, and the way on is the break-glass below — or a newer press.
 
 ## Break-glass
 

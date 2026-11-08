@@ -53,6 +53,16 @@
 # resolving green. A kernel that was tried and is not running reds it at once. A box that never comes
 # back is hosts_nixci's missed heartbeat, and a unit that dies is its failed-units count. The gate
 # runs this unit's text into every verdict (flake.nix, `checks.x86_64-linux.kernel-reboot`).
+#
+# THE PRESS'S REBOOT (manamesh ADR-0101, [[press-one-order]]; Daniel, 2026-11-08, on the one try for it:
+# "b"). The press reboots every box in one order, nixci right after msa2: its merge here carries the
+# stage marker, the self-update stages with `boot` and waits (modules/self-update.nix), and the press's
+# reboot lane (modules/press-lane.nix) starts nixci-press-reboot.service. That unit is this script with
+# the press's turns: it waits out a self-update tick it lands inside, never defers for a job — it
+# drains one — keeps no debt clock, and refuses with a failed unit where the tick only says so. With
+# kernel, initrd and modules unchanged a one try guards nothing, so it reboots plainly into the staged
+# system, after clearing a default only an earlier try of its own left; with them changed it boots the
+# staged system once, exactly as above, and the press reads that it booted what it staged.
 let
   state = "/var/lib/nixci-kernel-reboot";
   tried = "${state}/tried"; # one line per kernel, initrd and modules this script has rebooted into
@@ -66,6 +76,308 @@ let
   # The longest a job here may run is manamesh's flake-check, 120 min (ci/forge-gate.yml): one still
   # going after this has outlived its own timeout, and the verb is not held for it.
   drainMaxS = 130 * 60;
+  # A self-update tick the press's reboot lands inside may be staging: a rebuild, at worst a local
+  # build when msa2's cache is cold. The reboot waits this long for it, then refuses.
+  tickMaxS = 45 * 60;
+
+  # ---- the script, in the pieces the tick and the press share -------------------------------------
+  # `me` names the unit in what it says; `press` picks the press's turns; `refuse_rc` is how a refusal
+  # ends — the tick says it on its row and exits clean, the press's reboot fails its unit.
+  prelude = { me, press }: ''
+    set -uo pipefail
+    me=${me}
+    press=${if press then "1" else "0"}
+    refuse_rc=${if press then "1" else "0"}
+
+    push() {
+      local tok
+      tok=$(cat "${token}") || tok=""
+      curl -fsS -m 10 -X POST -H "Authorization: Bearer $tok" \
+        "${gatus}/api/v1/endpoints/reboot_nixci/external?success=$1&error=$2" >/dev/null 2>&1
+    }
+    # A run pushes at most once. A push that fails is said here and made again next tick. The press's
+    # reboot pushes nothing: it keeps no debt clock, so no tick would ever resolve a row it turned red,
+    # and its refusals are its failed unit and the press's own verdict.
+    say() {
+      if [ "$press" = 1 ]; then return 0; fi
+      push "$1" "$2" || echo "$me: the push to Gatus failed (success=$1 error=$2)"
+    }
+
+    # The three paths a boot takes from a system, one line; fails when any cannot be read.
+    triad() {
+      local k i m
+      k=$(readlink -e "$1/kernel") || return 1
+      i=$(readlink -e "$1/initrd") || return 1
+      m=$(readlink -e "$1/kernel-modules") || return 1
+      printf '%s %s %s\n' "$k" "$i" "$m"
+    }
+
+    # /nix/store/<hash>-linux-6.18.60/bzImage … -> linux-6.18.60
+    linux_of() {
+      local d=''${1%% *}
+      d=''${d%/*}
+      d=''${d##*/}
+      printf '%s' "''${d#*-}"
+    }
+
+    # The loader's variables as bootctl prints them, from the last read; empty when unset. bootctl
+    # leaves out a one-shot equal to the default, and the two differ everywhere this reads them.
+    entry_var() {
+      printf '%s\n' "$status" | sed -n "s/^ *$1 Entry: //p"
+    }
+  '';
+
+  facts = ''
+    booted=$(triad /run/booted-system) || booted=unread
+    target=$(triad "${profiles}/system") || target=unread
+    if [ "$booted" = unread ] || [ "$target" = unread ]; then
+      echo "$me: unread: the kernel, initrd or modules could not be read (booted: $booted; installed: $target)"
+      say false kernel-facts-unread
+      exit "$refuse_rc"
+    fi
+    want=$(linux_of "$target")
+    running=$(linux_of "$booted")
+  '';
+
+  # --- tried already: a grep that could not read the marker is not "untried" ----------------------
+  triedCheck = ''
+    rc=1
+    if [ -e "${tried}" ]; then
+      rc=0
+      grep -qxF -- "$target" "${tried}" || rc=$?
+    fi
+    case "$rc" in
+      0)
+        echo "$me: not retrying $want: tried already and $running is running (${tried})"
+        say false "$want-tried-running-$running"
+        exit "$refuse_rc"
+        ;;
+      1) ;;
+      *)
+        echo "$me: refusing: the marker could not be read (grep said $rc)"
+        say false "$want-tried-unread"
+        exit "$refuse_rc"
+        ;;
+    esac
+  '';
+
+  # --- the entries the one try takes, the one try set and read back, the marker -------------------
+  oneTry = ''
+    link=$(readlink "${profiles}/system") || link=""
+    gen=''${link#system-}
+    gen=''${gen%-link}
+    new=nixos-generation-$gen.conf
+    if [ ! -e "${entries}/$new" ]; then
+      echo "$me: refusing: the installed system's entry $new is not on the ESP"
+      say false "$want-no-boot-entry"
+      exit "$refuse_rc"
+    fi
+    fallback=""
+    gens=$(ls "${profiles}" | sed -n 's/^system-\([0-9]*\)-link$/\1/p' | sort -nr) || gens=""
+    for g in $gens; do
+      t=$(triad "${profiles}/system-$g-link") || continue
+      if [ "$t" = "$booted" ] && [ -e "${entries}/nixos-generation-$g.conf" ]; then
+        fallback=nixos-generation-$g.conf
+        break
+      fi
+    done
+    if [ -z "$fallback" ]; then
+      echo "$me: refusing: no generation on the ESP boots the running $running, so a bad $want would have nothing to fall back to"
+      say false "$want-no-fallback-entry"
+      exit "$refuse_rc"
+    fi
+
+    # A failure here leaves the default on the running kernel, which is the safe side, and no
+    # marker, so the next tick tries again.
+    printf '%s\n' "$fallback" > "${held}"
+    set_ok=1
+    bootctl set-default "$fallback" || set_ok=0
+    if [ "$set_ok" = 1 ]; then bootctl set-oneshot "$new" || set_ok=0; fi
+    if [ "$set_ok" = 1 ]; then
+      status=$(bootctl status --no-pager 2>/dev/null) || status=unread
+      if [ "$status" = unread ] || [ "$(entry_var Default)" != "$fallback" ] || [ "$(entry_var OneShot)" != "$new" ]; then
+        echo "$me: the loader's variables do not read back (bootctl: $status)"
+        set_ok=0
+      fi
+    fi
+    if [ "$set_ok" != 1 ]; then
+      bootctl set-oneshot "" || echo "$me: the one-shot entry could not be cleared either"
+      echo "$me: refusing to reboot: the one try is not set (default $fallback, one shot $new)"
+      say false "$want-one-try-unset"
+      exit "$refuse_rc"
+    fi
+
+    # Before the verb, so a reboot that lands anywhere else is never tried again.
+    printf '%s\n' "$target" >> "${tried}"
+    sync -f "${tried}"
+    how="$want ($new), one try; the default stays on $fallback, which boots $running"
+  '';
+
+  # --- the drain, bounded, then the verb ----------------------------------------------------------
+  drainAndReboot = ''
+    if systemctl is-active --quiet gitlab-runner; then
+      echo "$me: asking gitlab-runner to finish what it holds and take nothing new"
+      systemctl kill --kill-whom=main -s SIGQUIT gitlab-runner \
+        || echo "$me: gitlab-runner did not take the signal"
+      waited=0
+      while systemctl is-active --quiet gitlab-runner; do
+        if [ "$waited" -ge ${toString drainMaxS} ]; then
+          echo "$me: gitlab-runner still holds a job after $waited s, past the longest job's timeout: rebooting over it"
+          break
+        fi
+        sleep 5
+        waited=$((waited + 5))
+      done
+    fi
+
+    echo "$me: rebooting into $how"
+    if ! systemctl reboot; then
+      echo "$me: systemd refused the reboot: starting gitlab-runner again"
+      systemctl start gitlab-runner || echo "$me: gitlab-runner did not start either"
+      exit 1
+    fi
+  '';
+
+  # ---- the tick's: boot what is installed, when a debt and an idle box say so -----------------------
+  tickScript = prelude { me = "kernel-reboot"; press = false; } + facts + ''
+    # --- nothing owed ------------------------------------------------------------------------
+    if [ "$booted" = "$target" ]; then
+      if [ -e "${held}" ]; then
+        # A one try got here. This tick's fetch passed, or the self-update would not have started
+        # this unit, so the kernel reaches the mesh; the rest of the proof is the runner.
+        runner=$(systemctl is-active gitlab-runner) || runner=''${runner:-unknown}
+        if [ "$runner" != active ]; then
+          echo "$me: on $want, but gitlab-runner is $runner: this boot has not proven itself, so the default stays where the one try left it"
+          exit 0
+        fi
+        keep=$(cat "${held}") || keep=unread
+        status=$(bootctl status --no-pager 2>/dev/null) || status=unread
+        if [ "$keep" = unread ] || [ "$status" = unread ]; then
+          echo "$me: on $want, but the default could not be read (kept: $keep; bootctl: $status)"
+          say false kernel-default-unread
+          exit 0
+        fi
+        default=$(entry_var Default)
+        if [ "$default" = "$keep" ]; then
+          if ! bootctl set-default ""; then
+            echo "$me: on $want, but $keep could not be cleared as the default"
+            say false kernel-default-stuck
+            exit 0
+          fi
+          status=$(bootctl status --no-pager 2>/dev/null) || status=unread
+          default=$(entry_var Default)
+          if [ "$status" = unread ] || [ -n "$default" ]; then
+            echo "$me: on $want, but the default does not read back cleared (bootctl: $status)"
+            say false kernel-default-stuck
+            exit 0
+          fi
+          echo "$me: on $want and proven: $keep cleared as the default"
+        elif [ -n "$default" ]; then
+          echo "$me: the default is $default, which this script did not set: left alone"
+        fi
+        rm -f "${held}"
+      fi
+      if [ -e "${since}" ]; then
+        if push true ""; then
+          rm -f "${since}"
+          echo "$me: running what is installed ($want): the debt is paid"
+        else
+          echo "$me: running what is installed ($want): the push to Gatus failed, so the debt resolves next tick"
+        fi
+      else
+        echo "$me: running what is installed ($want)"
+      fi
+      exit 0
+    fi
+
+    # --- a debt: its age, for every verdict below ---------------------------------------------
+    [ -e "${since}" ] || date +%s > "${since}"
+    now=$(date +%s)
+    began=$(cat "${since}") || began=unread
+    case "$began" in
+      "" | *[!0-9]*)
+        echo "$me: when this debt began could not be read ($began): its clock restarts"
+        began=$now
+        printf '%s\n' "$now" > "${since}"
+        ;;
+    esac
+    age=$((now - began))
+    owed() {
+      if [ "$age" -ge ${toString overdueS} ]; then
+        say false "$want-unbooted-$((age / 3600))h"
+      else
+        say true ""
+      fi
+    }
+  '' + triedCheck + ''
+    # --- a job running: not now ---------------------------------------------------------------
+    live=$(docker ps -q) || live=unread
+    if [ "$live" = unread ]; then
+      echo "$me: deferring $want: docker could not be read, so a job may be running; next tick"
+      owed
+      exit 0
+    fi
+    if [ -n "$live" ]; then
+      echo "$me: deferring $want: a container is running; next tick"
+      owed
+      exit 0
+    fi
+  '' + oneTry + ''
+    owed
+  '' + drainAndReboot;
+
+  # ---- the press's: boot what the press staged, now --------------------------------------------------
+  pressScript = prelude { me = "press-reboot"; press = true; } + ''
+    # A tick may be staging: the press's reboot never lands inside one.
+    waited=0
+    while systemctl is-active --quiet nixci-self-update.service; do
+      if [ "$waited" -ge ${toString tickMaxS} ]; then
+        echo "$me: refusing: a self-update tick has run for $waited s"
+        exit 1
+      fi
+      sleep 5
+      waited=$((waited + 5))
+    done
+  '' + facts + ''
+    # --- kernel, initrd and modules unchanged: a plain reboot, into the newest entry -----------
+    if [ "$booted" = "$target" ]; then
+      status=$(bootctl status --no-pager 2>/dev/null) || status=unread
+      if [ "$status" = unread ]; then
+        echo "$me: refusing: the loader's variables could not be read, so the reboot might not boot the staged system"
+        exit 1
+      fi
+      oneshot=$(entry_var OneShot)
+      if [ -n "$oneshot" ]; then
+        echo "$me: refusing: a one-shot entry is set ($oneshot), so the reboot would boot it, not the staged system"
+        exit 1
+      fi
+      default=$(entry_var Default)
+      if [ -n "$default" ]; then
+        keep=""
+        if [ -e "${held}" ]; then keep=$(cat "${held}") || keep=unread; fi
+        if [ "$default" != "$keep" ]; then
+          echo "$me: refusing: the default is $default, which this script did not set, so the reboot would boot it, not the staged system"
+          exit 1
+        fi
+        # An earlier one try's default, not yet cleared by a tick's proof: the press's own check of
+        # this boot is the proof now.
+        if ! bootctl set-default ""; then
+          echo "$me: refusing: $default, an earlier try's default, could not be cleared"
+          exit 1
+        fi
+        status=$(bootctl status --no-pager 2>/dev/null) || status=unread
+        if [ "$status" = unread ] || [ -n "$(entry_var Default)" ]; then
+          echo "$me: refusing: the default does not read back cleared (bootctl: $status)"
+          exit 1
+        fi
+        rm -f "${held}"
+        echo "$me: $default, an earlier try's default, cleared"
+      fi
+      how="the staged system, plainly: its kernel, initrd and modules are the running $running's"
+    else
+  '' + triedCheck + oneTry + ''
+    fi
+  '' + drainAndReboot;
 in
 {
   # A panic resets the box instead of sitting on the screen, and so does a failed initrd, which would
@@ -81,228 +393,19 @@ in
       Type = "oneshot";
       StateDirectory = "nixci-kernel-reboot";
     };
-    script = ''
-      set -uo pipefail
+    script = tickScript;
+  };
 
-      push() {
-        local tok
-        tok=$(cat "${token}") || tok=""
-        curl -fsS -m 10 -X POST -H "Authorization: Bearer $tok" \
-          "${gatus}/api/v1/endpoints/reboot_nixci/external?success=$1&error=$2" >/dev/null 2>&1
-      }
-      # A run pushes at most once. A push that fails is said here and made again next tick.
-      say() {
-        push "$1" "$2" || echo "kernel-reboot: the push to Gatus failed (success=$1 error=$2)"
-      }
-
-      # The three paths a boot takes from a system, one line; fails when any cannot be read.
-      triad() {
-        local k i m
-        k=$(readlink -e "$1/kernel") || return 1
-        i=$(readlink -e "$1/initrd") || return 1
-        m=$(readlink -e "$1/kernel-modules") || return 1
-        printf '%s %s %s\n' "$k" "$i" "$m"
-      }
-
-      # /nix/store/<hash>-linux-6.18.60/bzImage … -> linux-6.18.60
-      linux_of() {
-        local d=''${1%% *}
-        d=''${d%/*}
-        d=''${d##*/}
-        printf '%s' "''${d#*-}"
-      }
-
-      # The loader's variables as bootctl prints them, from the last read; empty when unset. bootctl
-      # leaves out a one-shot equal to the default, and the two differ everywhere this reads them.
-      entry_var() {
-        printf '%s\n' "$status" | sed -n "s/^ *$1 Entry: //p"
-      }
-
-      booted=$(triad /run/booted-system) || booted=unread
-      target=$(triad "${profiles}/system") || target=unread
-      if [ "$booted" = unread ] || [ "$target" = unread ]; then
-        echo "kernel-reboot: unread: the kernel, initrd or modules could not be read (booted: $booted; installed: $target)"
-        say false kernel-facts-unread
-        exit 0
-      fi
-      want=$(linux_of "$target")
-      running=$(linux_of "$booted")
-
-      # --- nothing owed ------------------------------------------------------------------------
-      if [ "$booted" = "$target" ]; then
-        if [ -e "${held}" ]; then
-          # A one try got here. This tick's fetch passed, or the self-update would not have started
-          # this unit, so the kernel reaches the mesh; the rest of the proof is the runner.
-          runner=$(systemctl is-active gitlab-runner) || runner=''${runner:-unknown}
-          if [ "$runner" != active ]; then
-            echo "kernel-reboot: on $want, but gitlab-runner is $runner: this boot has not proven itself, so the default stays where the one try left it"
-            exit 0
-          fi
-          keep=$(cat "${held}") || keep=unread
-          status=$(bootctl status --no-pager 2>/dev/null) || status=unread
-          if [ "$keep" = unread ] || [ "$status" = unread ]; then
-            echo "kernel-reboot: on $want, but the default could not be read (kept: $keep; bootctl: $status)"
-            say false kernel-default-unread
-            exit 0
-          fi
-          default=$(entry_var Default)
-          if [ "$default" = "$keep" ]; then
-            if ! bootctl set-default ""; then
-              echo "kernel-reboot: on $want, but $keep could not be cleared as the default"
-              say false kernel-default-stuck
-              exit 0
-            fi
-            status=$(bootctl status --no-pager 2>/dev/null) || status=unread
-            default=$(entry_var Default)
-            if [ "$status" = unread ] || [ -n "$default" ]; then
-              echo "kernel-reboot: on $want, but the default does not read back cleared (bootctl: $status)"
-              say false kernel-default-stuck
-              exit 0
-            fi
-            echo "kernel-reboot: on $want and proven: $keep cleared as the default"
-          elif [ -n "$default" ]; then
-            echo "kernel-reboot: the default is $default, which this script did not set: left alone"
-          fi
-          rm -f "${held}"
-        fi
-        if [ -e "${since}" ]; then
-          if push true ""; then
-            rm -f "${since}"
-            echo "kernel-reboot: running what is installed ($want): the debt is paid"
-          else
-            echo "kernel-reboot: running what is installed ($want): the push to Gatus failed, so the debt resolves next tick"
-          fi
-        else
-          echo "kernel-reboot: running what is installed ($want)"
-        fi
-        exit 0
-      fi
-
-      # --- a debt: its age, for every verdict below ---------------------------------------------
-      [ -e "${since}" ] || date +%s > "${since}"
-      now=$(date +%s)
-      began=$(cat "${since}") || began=unread
-      case "$began" in
-        "" | *[!0-9]*)
-          echo "kernel-reboot: when this debt began could not be read ($began): its clock restarts"
-          began=$now
-          printf '%s\n' "$now" > "${since}"
-          ;;
-      esac
-      age=$((now - began))
-      owed() {
-        if [ "$age" -ge ${toString overdueS} ]; then
-          say false "$want-unbooted-$((age / 3600))h"
-        else
-          say true ""
-        fi
-      }
-
-      # --- tried already: a grep that could not read the marker is not "untried" ----------------
-      rc=1
-      if [ -e "${tried}" ]; then
-        rc=0
-        grep -qxF -- "$target" "${tried}" || rc=$?
-      fi
-      case "$rc" in
-        0)
-          echo "kernel-reboot: not retrying $want: tried already and $running is running (${tried})"
-          say false "$want-tried-running-$running"
-          exit 0
-          ;;
-        1) ;;
-        *)
-          echo "kernel-reboot: refusing: the marker could not be read (grep said $rc)"
-          say false "$want-tried-unread"
-          exit 0
-          ;;
-      esac
-
-      # --- a job running: not now ---------------------------------------------------------------
-      live=$(docker ps -q) || live=unread
-      if [ "$live" = unread ]; then
-        echo "kernel-reboot: deferring $want: docker could not be read, so a job may be running; next tick"
-        owed
-        exit 0
-      fi
-      if [ -n "$live" ]; then
-        echo "kernel-reboot: deferring $want: a container is running; next tick"
-        owed
-        exit 0
-      fi
-
-      # --- the entries the one try takes --------------------------------------------------------
-      link=$(readlink "${profiles}/system") || link=""
-      gen=''${link#system-}
-      gen=''${gen%-link}
-      new=nixos-generation-$gen.conf
-      if [ ! -e "${entries}/$new" ]; then
-        echo "kernel-reboot: refusing: the installed system's entry $new is not on the ESP"
-        say false "$want-no-boot-entry"
-        exit 0
-      fi
-      fallback=""
-      gens=$(ls "${profiles}" | sed -n 's/^system-\([0-9]*\)-link$/\1/p' | sort -nr) || gens=""
-      for g in $gens; do
-        t=$(triad "${profiles}/system-$g-link") || continue
-        if [ "$t" = "$booted" ] && [ -e "${entries}/nixos-generation-$g.conf" ]; then
-          fallback=nixos-generation-$g.conf
-          break
-        fi
-      done
-      if [ -z "$fallback" ]; then
-        echo "kernel-reboot: refusing: no generation on the ESP boots the running $running, so a bad $want would have nothing to fall back to"
-        say false "$want-no-fallback-entry"
-        exit 0
-      fi
-
-      # --- the one try, read back. A failure here leaves the default on the running kernel, which
-      # is the safe side, and no marker, so the next tick tries again ------------------------------
-      printf '%s\n' "$fallback" > "${held}"
-      set_ok=1
-      bootctl set-default "$fallback" || set_ok=0
-      if [ "$set_ok" = 1 ]; then bootctl set-oneshot "$new" || set_ok=0; fi
-      if [ "$set_ok" = 1 ]; then
-        status=$(bootctl status --no-pager 2>/dev/null) || status=unread
-        if [ "$status" = unread ] || [ "$(entry_var Default)" != "$fallback" ] || [ "$(entry_var OneShot)" != "$new" ]; then
-          echo "kernel-reboot: the loader's variables do not read back (bootctl: $status)"
-          set_ok=0
-        fi
-      fi
-      if [ "$set_ok" != 1 ]; then
-        bootctl set-oneshot "" || echo "kernel-reboot: the one-shot entry could not be cleared either"
-        echo "kernel-reboot: refusing to reboot: the one try is not set (default $fallback, one shot $new)"
-        say false "$want-one-try-unset"
-        exit 0
-      fi
-
-      # Before the verb, so a reboot that lands anywhere else is never tried again.
-      printf '%s\n' "$target" >> "${tried}"
-      sync -f "${tried}"
-      owed
-
-      # --- the drain, bounded, then the verb ----------------------------------------------------
-      if systemctl is-active --quiet gitlab-runner; then
-        echo "kernel-reboot: asking gitlab-runner to finish what it holds and take nothing new"
-        systemctl kill --kill-whom=main -s SIGQUIT gitlab-runner \
-          || echo "kernel-reboot: gitlab-runner did not take the signal; no container was running when it was sent"
-        waited=0
-        while systemctl is-active --quiet gitlab-runner; do
-          if [ "$waited" -ge ${toString drainMaxS} ]; then
-            echo "kernel-reboot: gitlab-runner still holds a job after $waited s, past the longest job's timeout: rebooting over it"
-            break
-          fi
-          sleep 5
-          waited=$((waited + 5))
-        done
-      fi
-
-      echo "kernel-reboot: rebooting into $want ($new), one try; the default stays on $fallback, which boots $running"
-      if ! systemctl reboot; then
-        echo "kernel-reboot: systemd refused the reboot: starting gitlab-runner again"
-        systemctl start gitlab-runner || echo "kernel-reboot: gitlab-runner did not start either"
-        exit 1
-      fi
-    '';
+  # Started by the press's reboot lane alone (modules/press-lane.nix), without waiting: the press
+  # watches the boot from msa2 and reads that it booted what it staged.
+  systemd.services.nixci-press-reboot = {
+    description = "nixci: boot the system the press staged — one try when its kernel changed";
+    restartIfChanged = false;
+    path = [ pkgs.curl ];
+    serviceConfig = {
+      Type = "oneshot";
+      StateDirectory = "nixci-kernel-reboot";
+    };
+    script = pressScript;
   };
 }

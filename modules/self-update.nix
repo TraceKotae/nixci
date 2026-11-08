@@ -31,14 +31,27 @@
 # previous generation (a failed switch keeps the old one). A switch never changes the
 # running kernel: at the end of each tick modules/kernel-reboot.nix boots an installed
 # one, with one try at it, when no job is running.
+#
+# ⭐ A PRESS MERGE ONLY STAGES (manamesh ADR-0101, [[press-one-order]]). The press reboots every box in
+# one order, nixci right after msa2, and nothing may go live before the press's backups: its squash
+# message carries the stage marker (estate-lib's press-note.nix `stageMarker`). When the marker is
+# anywhere in what a tick brings — the whole running..target range, so a commit landing on top of a
+# press merge cannot take it live — the tick builds the system and sets it for the next boot
+# (`nixos-rebuild boot`), activating nothing, and writes `staged` and `staged_top` under
+# /var/lib/nixci/state, which the press reads through its lane (modules/press-lane.nix). Until the
+# press's reboot, every tick sees the stage and stops before anything else — the kernel reboot too,
+# which would reboot this box out of the press's order. Booted into it, the tick is running main's tip
+# again: `applied` says so and the stage's files go. A landing without the marker switches, as ever.
 let
   repoDir = "/var/lib/nixci/repo";
+  # What the press reads through its lane: the lane's own option, so the two cannot name different places.
+  inherit (config.manamesh.rebootTrigger) stateDir;
   repoUrl = "https://gitlab.manamesh.org/manamesh/nixci.git";
   # The press's note and the fetch that reads it, built with their check (estate-lib, ADR-0096).
   pressNote = import "${estate-lib}/press-note.nix" { inherit pkgs; };
   update = pkgs.writeShellApplication {
     name = "nixci-self-update";
-    runtimeInputs = [ pkgs.git pkgs.jq pkgs.nixos-rebuild pkgs.nix config.systemd.package pressNote ];
+    runtimeInputs = [ pkgs.git pkgs.jq pkgs.nixos-rebuild pkgs.nix config.systemd.package pkgs.coreutils pkgs.gnugrep pressNote ];
     text = ''
       # nixos-version is a system-profile script, not a package binary — and
       # writeShellApplication sandboxes PATH to runtimeInputs (caught live on the
@@ -74,10 +87,53 @@ let
 
       target=$(git -C ${repoDir} rev-parse HEAD)
       current=$(nixos-version --json | jq -r '.configurationRevision // "unknown"')
+      install -d -m 755 ${stateDir}
+
+      # A stage the press has not rebooted into yet: nothing goes live, and nothing reboots out of the
+      # press's order. A state file that exists and cannot be read is no stage and no "none" either.
+      staged=""
+      staged_top=""
+      if [ -e ${stateDir}/staged ]; then staged=$(cat ${stateDir}/staged) || staged=unread; fi
+      if [ -e ${stateDir}/staged_top ]; then staged_top=$(cat ${stateDir}/staged_top) || staged_top=unread; fi
+      if [ "$staged" = unread ] || [ "$staged_top" = unread ]; then
+        echo "the stage's files under ${stateDir} could not be read — nothing done this tick"
+        exit 1
+      fi
+      booted=$(readlink -e /run/booted-system) || booted=unread
+      if [ -n "$staged" ] && [ "$staged" = "$target" ] && [ "$booted" != "$staged_top" ]; then
+        echo "staged $target, waiting for the press's reboot (running: $current)"
+        exit 0
+      fi
+
       if [ "$target" != "$current" ]; then
+        # The whole range this tick brings, so a commit on top of a press merge cannot take it live.
+        if [ "$current" != unknown ] && git -C ${repoDir} merge-base --is-ancestor "$current" "$target"; then
+          msgs=$(git -C ${repoDir} log --format=%B "$current..$target") || msgs=unread
+        else
+          msgs=$(git -C ${repoDir} log --format=%B -1 "$target") || msgs=unread
+        fi
+        if [ "$msgs" = unread ]; then
+          echo "the messages of $current..$target could not be read, so the press's marker could not be looked for — nothing done this tick"
+          exit 1
+        fi
+        if grep -qFx -- '${pressNote.stageMarker}' <<< "$msgs"; then
+          echo "staging $target for the press's reboot (running: $current): the press's marker is in this landing"
+          nixos-rebuild boot --flake ${repoDir}#nixci
+          if ! top=$(readlink -e /nix/var/nix/profiles/system); then
+            echo "staged $target, but the system profile could not be read: the press cannot be told what to boot"
+            exit 1
+          fi
+          printf '%s\n' "$target" > ${stateDir}/staged
+          printf '%s\n' "$top" > ${stateDir}/staged_top
+          echo "staged $target as $top — the press's reboot activates it"
+          exit 0
+        fi
         echo "switching to $target (running: $current)"
         nixos-rebuild switch --flake ${repoDir}#nixci
       fi
+      # Running main's tip: the landing is applied, and a stage it came from is done.
+      printf '%s\n' "$target" > ${stateDir}/applied
+      rm -f ${stateDir}/staged ${stateDir}/staged_top
 
       # Every tick whose fetch passed, a no-op's too: a reboot deferred behind a running job is
       # retried here (modules/kernel-reboot.nix). Started and waited for, so no tick and no switch

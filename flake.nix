@@ -23,7 +23,127 @@
     estate-lib = { url = "git+https://gitlab.manamesh.org/architecture/estate-lib?ref=main"; flake = false; };
   };
 
-  outputs = { self, nixpkgs, disko, sops-nix, estate-lib, ... }: {
+  outputs = { self, nixpkgs, disko, sops-nix, estate-lib, ... }:
+    let
+      # The kernel reboot's harness, shared by the tick's check and the press's (below).
+      kernelRebootCheck = { unit, cases }:
+        let
+          pkgs = nixpkgs.legacyPackages.x86_64-linux;
+          harness = import "${estate-lib}/unit-script-cases.nix" { inherit pkgs; };
+          box = self.nixosConfigurations.nixci.config;
+        in
+        harness.run {
+          name = unit;
+          script = box.systemd.services.${unit}.script;
+          substitutions = [
+            { from = "/run/booted-system"; to = "$STUB_DIR/booted"; }
+            { from = "/nix/var/nix/profiles"; to = "$STUB_DIR/profiles"; }
+            { from = "/boot/loader/entries"; to = "$STUB_DIR/entries"; }
+            { from = state; to = "$STUB_DIR/state"; }
+            { from = box.sops.secrets.gatus-push-token.path; to = "$STUB_DIR/token"; }
+          ];
+          stubs = {
+            # Writes what real bootctl writes, and like it takes any name. It leaves out a one-shot
+            # equal to the default, as real bootctl does (measured on the box, 2026-11-01).
+            bootctl = ''
+              case "$1" in
+                status)
+                  if [ "''${STUB_BOOTCTL_STATUS:-}" = fail ]; then echo "Failed to read" >&2; exit 1; fi
+                  d=""; [ ! -e "$STUB_DIR/default" ] || d=$(cat "$STUB_DIR/default")
+                  o=""; [ ! -e "$STUB_DIR/oneshot" ] || o=$(cat "$STUB_DIR/oneshot")
+                  if [ -n "$d" ]; then echo " Default Entry: $d"; fi
+                  if [ -n "$o" ] && [ "$o" != "$d" ]; then echo " OneShot Entry: $o"; fi ;;
+                set-default)
+                  if [ "''${STUB_SET_DEFAULT:-}" = fail ]; then exit 1; fi
+                  printf '%s' "$2" > "$STUB_DIR/default" ;;
+                set-oneshot)
+                  if [ "''${STUB_SET_ONESHOT:-}" = fail ]; then exit 1; fi
+                  if [ "''${STUB_SET_ONESHOT:-}" = lie ]; then exit 0; fi
+                  printf '%s' "$2" > "$STUB_DIR/oneshot" ;;
+                *) echo "bootctl: not stubbed: $*" >&2; exit 64 ;;
+              esac'';
+            docker = ''
+              [ "$1" = ps ] || { echo "docker: not stubbed: $*" >&2; exit 64; }
+              printf '%s\n' "''${STUB_DOCKER_PS:-}"
+              exit "''${STUB_DOCKER_RC:-0}"'';
+            systemctl = ''
+              case "$1" in
+                is-active)
+                  unit=''${*: -1}
+                  if [ "$unit" = nixci-self-update.service ]; then
+                    # STUB_TICK: a tick running for that many looks, or "forever".
+                    n=0; [ ! -e "$STUB_DIR/ticks" ] || n=$(cat "$STUB_DIR/ticks")
+                    echo $((n + 1)) > "$STUB_DIR/ticks"
+                    if [ "''${STUB_TICK:-0}" = forever ] || [ "$n" -lt "''${STUB_TICK:-0}" ]; then s=active; else s=inactive; fi
+                  else
+                    s="''${STUB_RUNNER:-active}"
+                    if [ -e "$STUB_DIR/drained" ]; then s=inactive; fi
+                  fi
+                  [ "$2" = --quiet ] || echo "$s"
+                  [ "$s" = active ] ;;
+                kill)
+                  if [ "''${STUB_NEVER_DRAINS:-}" != 1 ]; then touch "$STUB_DIR/drained"; fi ;;
+                reboot)
+                  if [ "''${STUB_REBOOT:-}" = plain ]; then
+                    # A plain reboot boots the newest entry: no loader variable may stand in its way,
+                    # and no try may be marked for a kernel it never tried.
+                    if [ -s "$STUB_DIR/default" ]; then echo "plain reboot with the default on $(cat "$STUB_DIR/default")"; exit 9; fi
+                    if [ -s "$STUB_DIR/oneshot" ]; then echo "plain reboot with the one shot on $(cat "$STUB_DIR/oneshot")"; exit 9; fi
+                    if [ -e "$STUB_DIR/state/tried" ] && grep -qF '${wanted}' "$STUB_DIR/state/tried"; then echo "plain reboot marked as a try"; exit 9; fi
+                    if [ "''${STUB_RUNNER:-active}" = active ] && [ ! -e "$STUB_DIR/drained" ]; then echo "reboot before the drain"; exit 9; fi
+                    echo "REBOOTED"; exit 0
+                  fi
+                  if [ "''${STUB_REBOOT:-}" != go ] && [ "''${STUB_REBOOT:-}" != refused ]; then
+                    echo "UNEXPECTED reboot"; exit 1
+                  fi
+                  grep -qF '${wanted}' "$STUB_DIR/state/tried" || { echo "reboot before the marker"; exit 9; }
+                  [ "$(cat "$STUB_DIR/default")" = "''${STUB_WANT_DEFAULT:-nixos-generation-88.conf}" ] \
+                    || { echo "reboot with the default on $(cat "$STUB_DIR/default")"; exit 9; }
+                  [ "$(cat "$STUB_DIR/oneshot")" = nixos-generation-90.conf ] \
+                    || { echo "reboot with the one shot on $(cat "$STUB_DIR/oneshot")"; exit 9; }
+                  if [ "''${STUB_RUNNER:-active}" = active ] && [ "''${STUB_NEVER_DRAINS:-}" != 1 ] && [ ! -e "$STUB_DIR/drained" ]; then
+                    echo "reboot before the drain"; exit 9
+                  fi
+                  if [ "''${STUB_REBOOT}" = refused ]; then exit 1; fi
+                  echo "REBOOTED" ;;
+                start) echo "STARTED $2" ;;
+                *) echo "systemctl: not stubbed: $*" >&2; exit 64 ;;
+              esac'';
+            sleep = "exit 0";
+          };
+          # Booted on 6.18.59, 6.18.60 installed as generation 90. Generations 9, 87 and 88 boot the
+          # running kernel: the fallback is the newest of them by number, not by text.
+          setup = ''
+            mkdir state entries profiles
+            for v in aaa:6.18.59 bbb:6.18.60; do
+              h=''${v%%:*}; n=''${v##*:}
+              mkdir -p "store/$h-linux-$n" "store/$h-initrd-$n" "store/$h-modules-$n"
+              touch "store/$h-linux-$n/bzImage" "store/$h-initrd-$n/initrd"
+              sys=old; [ "$h" = aaa ] || sys=new
+              mkdir "$sys"
+              ln -s "$PWD/store/$h-linux-$n/bzImage" "$sys/kernel"
+              ln -s "$PWD/store/$h-initrd-$n/initrd" "$sys/initrd"
+              ln -s "$PWD/store/$h-modules-$n" "$sys/kernel-modules"
+            done
+            for g in 9 87 88; do ln -s ../old "profiles/system-$g-link"; touch "entries/nixos-generation-$g.conf"; done
+            ln -s ../new profiles/system-90-link; touch entries/nixos-generation-90.conf
+            ln -s system-90-link profiles/system
+            ln -s old booted
+          '';
+          inherit cases;
+        };
+      at = "reboot_nixci/external?";
+      state = "/var/lib/nixci-kernel-reboot";
+      # On the kernel that is installed.
+      level = "rm booted; ln -s new booted; ";
+      # A one try that came back on the new kernel: its default still set, the debt still open.
+      tryLanded = level + "touch state/since; printf 'nixos-generation-88.conf\\n' > state/held; printf nixos-generation-88.conf > default; ";
+      hoursAgo = n: "printf '%s\\n' \"$(( $(date +%s) - ${toString n} * 3600 ))\" > state/since; ";
+      wanted = "bbb-linux-6.18.60/bzImage";
+      red = why: "${at}success=false&error=${why}";
+      green = "${at}success=true&error=";
+    in
+    {
     # The gate BUILDS the runner pin: GitLab's release binary, fetched against its pinned hash
     # and run against its pinned version (modules/gitlab-runner-release.nix), so a pin that
     # does not run cannot merge. Read off the host's own config — the one value the service
@@ -101,171 +221,116 @@
             push = "${at}success=false&error=forge-gate-nix-gc-receipt-unread,"; }
         ];
       };
-    # The kernel reboot (modules/kernel-reboot.nix): the unit's own text into every verdict it owes
-    # `reboot_nixci`, against a tree of systems and entries in the stub folder. The stub's `reboot`
-    # is the property: it refuses unless a case asked for one, and unless the marker, the two loader
-    # variables and the drain all came first, so a run that reboots out of turn fails its case.
-    checks.x86_64-linux.kernel-reboot =
-      let
-        pkgs = nixpkgs.legacyPackages.x86_64-linux;
-        cases = import "${estate-lib}/unit-script-cases.nix" { inherit pkgs; };
-        box = self.nixosConfigurations.nixci.config;
-        at = "reboot_nixci/external?";
-        state = "/var/lib/nixci-kernel-reboot";
-        # On the kernel that is installed.
-        level = "rm booted; ln -s new booted; ";
-        # A one try that came back on the new kernel: its default still set, the debt still open.
-        tryLanded = level + "touch state/since; printf 'nixos-generation-88.conf\\n' > state/held; printf nixos-generation-88.conf > default; ";
-        hoursAgo = n: "printf '%s\\n' \"$(( $(date +%s) - ${toString n} * 3600 ))\" > state/since; ";
-        wanted = "bbb-linux-6.18.60/bzImage";
-        red = why: "${at}success=false&error=${why}";
-        green = "${at}success=true&error=";
-      in
-      cases.run {
-        name = "nixci-kernel-reboot";
-        script = box.systemd.services.nixci-kernel-reboot.script;
-        substitutions = [
-          { from = "/run/booted-system"; to = "$STUB_DIR/booted"; }
-          { from = "/nix/var/nix/profiles"; to = "$STUB_DIR/profiles"; }
-          { from = "/boot/loader/entries"; to = "$STUB_DIR/entries"; }
-          { from = state; to = "$STUB_DIR/state"; }
-          { from = box.sops.secrets.gatus-push-token.path; to = "$STUB_DIR/token"; }
-        ];
-        stubs = {
-          # Writes what real bootctl writes, and like it takes any name. It leaves out a one-shot
-          # equal to the default, as real bootctl does (measured on the box, 2026-11-01).
-          bootctl = ''
-            case "$1" in
-              status)
-                if [ "''${STUB_BOOTCTL_STATUS:-}" = fail ]; then echo "Failed to read" >&2; exit 1; fi
-                d=""; [ ! -e "$STUB_DIR/default" ] || d=$(cat "$STUB_DIR/default")
-                o=""; [ ! -e "$STUB_DIR/oneshot" ] || o=$(cat "$STUB_DIR/oneshot")
-                if [ -n "$d" ]; then echo " Default Entry: $d"; fi
-                if [ -n "$o" ] && [ "$o" != "$d" ]; then echo " OneShot Entry: $o"; fi ;;
-              set-default)
-                if [ "''${STUB_SET_DEFAULT:-}" = fail ]; then exit 1; fi
-                printf '%s' "$2" > "$STUB_DIR/default" ;;
-              set-oneshot)
-                if [ "''${STUB_SET_ONESHOT:-}" = fail ]; then exit 1; fi
-                if [ "''${STUB_SET_ONESHOT:-}" = lie ]; then exit 0; fi
-                printf '%s' "$2" > "$STUB_DIR/oneshot" ;;
-              *) echo "bootctl: not stubbed: $*" >&2; exit 64 ;;
-            esac'';
-          docker = ''
-            [ "$1" = ps ] || { echo "docker: not stubbed: $*" >&2; exit 64; }
-            printf '%s\n' "''${STUB_DOCKER_PS:-}"
-            exit "''${STUB_DOCKER_RC:-0}"'';
-          systemctl = ''
-            case "$1" in
-              is-active)
-                s="''${STUB_RUNNER:-active}"
-                if [ -e "$STUB_DIR/drained" ]; then s=inactive; fi
-                [ "$2" = --quiet ] || echo "$s"
-                [ "$s" = active ] ;;
-              kill)
-                if [ "''${STUB_NEVER_DRAINS:-}" != 1 ]; then touch "$STUB_DIR/drained"; fi ;;
-              reboot)
-                if [ "''${STUB_REBOOT:-}" != go ] && [ "''${STUB_REBOOT:-}" != refused ]; then
-                  echo "UNEXPECTED reboot"; exit 1
-                fi
-                grep -qF '${wanted}' "$STUB_DIR/state/tried" || { echo "reboot before the marker"; exit 9; }
-                [ "$(cat "$STUB_DIR/default")" = "''${STUB_WANT_DEFAULT:-nixos-generation-88.conf}" ] \
-                  || { echo "reboot with the default on $(cat "$STUB_DIR/default")"; exit 9; }
-                [ "$(cat "$STUB_DIR/oneshot")" = nixos-generation-90.conf ] \
-                  || { echo "reboot with the one shot on $(cat "$STUB_DIR/oneshot")"; exit 9; }
-                if [ "''${STUB_RUNNER:-active}" = active ] && [ "''${STUB_NEVER_DRAINS:-}" != 1 ] && [ ! -e "$STUB_DIR/drained" ]; then
-                  echo "reboot before the drain"; exit 9
-                fi
-                if [ "''${STUB_REBOOT}" = refused ]; then exit 1; fi
-                echo "REBOOTED" ;;
-              start) echo "STARTED $2" ;;
-              *) echo "systemctl: not stubbed: $*" >&2; exit 64 ;;
-            esac'';
-          sleep = "exit 0";
-        };
-        # Booted on 6.18.59, 6.18.60 installed as generation 90. Generations 9, 87 and 88 boot the
-        # running kernel: the fallback is the newest of them by number, not by text.
-        setup = ''
-          mkdir state entries profiles
-          for v in aaa:6.18.59 bbb:6.18.60; do
-            h=''${v%%:*}; n=''${v##*:}
-            mkdir -p "store/$h-linux-$n" "store/$h-initrd-$n" "store/$h-modules-$n"
-            touch "store/$h-linux-$n/bzImage" "store/$h-initrd-$n/initrd"
-            sys=old; [ "$h" = aaa ] || sys=new
-            mkdir "$sys"
-            ln -s "$PWD/store/$h-linux-$n/bzImage" "$sys/kernel"
-            ln -s "$PWD/store/$h-initrd-$n/initrd" "$sys/initrd"
-            ln -s "$PWD/store/$h-modules-$n" "$sys/kernel-modules"
-          done
-          for g in 9 87 88; do ln -s ../old "profiles/system-$g-link"; touch "entries/nixos-generation-$g.conf"; done
-          ln -s ../new profiles/system-90-link; touch entries/nixos-generation-90.conf
-          ln -s system-90-link profiles/system
-          ln -s old booted
-        '';
-        cases = [
-          # Nothing owed.
-          { name = "running what is installed: nothing to say"; setup = level; push = "";
-            out = "running what is installed (linux-6.18.60)"; }
-          { name = "a one try landed and the runner runs: the default cleared, the debt resolved";
-            setup = tryLanded; push = green; callHas = "Bearer s3cret"; out = "nixos-generation-88.conf cleared"; }
-          { name = "a one try landed but the runner does not run: not proven, the default stays, no push";
-            setup = tryLanded; env.STUB_RUNNER = "failed"; push = ""; out = "gitlab-runner is failed"; }
-          { name = "the default is one this script did not set: left alone, the debt still resolves";
-            setup = tryLanded + "printf nixos-generation-70.conf > default"; push = green; out = "did not set"; }
-          { name = "the default cannot be read on a landed try: said";
-            setup = tryLanded; env.STUB_BOOTCTL_STATUS = "fail"; push = red "kernel-default-unread"; }
-          { name = "the default cannot be cleared: said";
-            setup = tryLanded; env.STUB_SET_DEFAULT = "fail"; push = red "kernel-default-stuck"; }
-          { name = "the resolving push fails: said, and the debt stays for the next tick";
-            setup = level + "touch state/since"; env.STUB_CURL_RC = "7"; push = green; out = "debt resolves next tick"; }
+    # The kernel reboot (modules/kernel-reboot.nix): each unit's own text into every verdict it owes —
+    # the tick's to `reboot_nixci`, the press's to the press — against a tree of systems and entries in
+    # the stub folder. The stub's `reboot` is the property: it refuses unless a case asked for one, and
+    # unless what must come first came first — for a one try the marker, the two loader variables and
+    # the drain; for a plain reboot no loader variable at all, no try marked, and the drain — so a run
+    # that reboots out of turn fails its case.
+    checks.x86_64-linux.kernel-reboot = kernelRebootCheck {
+      unit = "nixci-kernel-reboot";
+      cases = [
+        # Nothing owed.
+        { name = "running what is installed: nothing to say"; setup = level; push = "";
+          out = "running what is installed (linux-6.18.60)"; }
+        { name = "a one try landed and the runner runs: the default cleared, the debt resolved";
+          setup = tryLanded; push = green; callHas = "Bearer s3cret"; out = "nixos-generation-88.conf cleared"; }
+        { name = "a one try landed but the runner does not run: not proven, the default stays, no push";
+          setup = tryLanded; env.STUB_RUNNER = "failed"; push = ""; out = "gitlab-runner is failed"; }
+        { name = "the default is one this script did not set: left alone, the debt still resolves";
+          setup = tryLanded + "printf nixos-generation-70.conf > default"; push = green; out = "did not set"; }
+        { name = "the default cannot be read on a landed try: said";
+          setup = tryLanded; env.STUB_BOOTCTL_STATUS = "fail"; push = red "kernel-default-unread"; }
+        { name = "the default cannot be cleared: said";
+          setup = tryLanded; env.STUB_SET_DEFAULT = "fail"; push = red "kernel-default-stuck"; }
+        { name = "the resolving push fails: said, and the debt stays for the next tick";
+          setup = level + "touch state/since"; env.STUB_CURL_RC = "7"; push = green; out = "debt resolves next tick"; }
 
-          # A debt, and the reboot.
-          { name = "a new kernel, the box idle: one try, drained, rebooted, the row green";
-            env.STUB_REBOOT = "go"; push = green; out = "REBOOTED"; }
-          { name = "the fallback's entry is gone: the next generation that boots the running kernel";
-            setup = "rm entries/nixos-generation-88.conf";
-            env = { STUB_REBOOT = "go"; STUB_WANT_DEFAULT = "nixos-generation-87.conf"; }; push = green; out = "REBOOTED"; }
-          { name = "an older tried kernel does not hold a new one back";
-            setup = "printf 'x y z\\n' > state/tried"; env.STUB_REBOOT = "go"; push = green; out = "REBOOTED"; }
-          { name = "the runner is not running: no drain to wait for";
-            env = { STUB_RUNNER = "inactive"; STUB_REBOOT = "go"; }; push = green; out = "REBOOTED"; }
-          { name = "the debt is overdue when the box comes idle: red with its age, and rebooted";
-            setup = hoursAgo 25; env.STUB_REBOOT = "go"; push = red "linux-6.18.60-unbooted-25h"; out = "REBOOTED"; }
-          { name = "a job outlives the drain's bound: rebooted over it";
-            env = { STUB_NEVER_DRAINS = "1"; STUB_REBOOT = "go"; }; push = green; out = "rebooting over it"; }
-          { name = "systemd refuses the reboot: the runner started again, the unit failed";
-            env.STUB_REBOOT = "refused"; push = green; rc = 1; out = "STARTED gitlab-runner"; }
+        # A debt, and the reboot.
+        { name = "a new kernel, the box idle: one try, drained, rebooted, the row green";
+          env.STUB_REBOOT = "go"; push = green; out = "REBOOTED"; }
+        { name = "the fallback's entry is gone: the next generation that boots the running kernel";
+          setup = "rm entries/nixos-generation-88.conf";
+          env = { STUB_REBOOT = "go"; STUB_WANT_DEFAULT = "nixos-generation-87.conf"; }; push = green; out = "REBOOTED"; }
+        { name = "an older tried kernel does not hold a new one back";
+          setup = "printf 'x y z\\n' > state/tried"; env.STUB_REBOOT = "go"; push = green; out = "REBOOTED"; }
+        { name = "the runner is not running: no drain to wait for";
+          env = { STUB_RUNNER = "inactive"; STUB_REBOOT = "go"; }; push = green; out = "REBOOTED"; }
+        { name = "the debt is overdue when the box comes idle: red with its age, and rebooted";
+          setup = hoursAgo 25; env.STUB_REBOOT = "go"; push = red "linux-6.18.60-unbooted-25h"; out = "REBOOTED"; }
+        { name = "a job outlives the drain's bound: rebooted over it";
+          env = { STUB_NEVER_DRAINS = "1"; STUB_REBOOT = "go"; }; push = green; out = "rebooting over it"; }
+        { name = "systemd refuses the reboot: the runner started again, the unit failed";
+          env.STUB_REBOOT = "refused"; push = green; rc = 1; out = "STARTED gitlab-runner"; }
 
-          # A debt, and no reboot: the stub's `reboot` fails any of these that tries.
-          { name = "tried already: no retry, red at once";
-            setup = "printf '%s\\n' \"$(readlink -e new/kernel) $(readlink -e new/initrd) $(readlink -e new/kernel-modules)\" > state/tried";
-            push = red "linux-6.18.60-tried-running-linux-6.18.59"; out = "not retrying"; }
-          { name = "the marker unreadable: refused, never read as untried";
-            setup = "mkdir state/tried"; push = red "linux-6.18.60-tried-unread"; }
-          { name = "a container running: deferred, the row green";
-            env.STUB_DOCKER_PS = "abc123"; push = green; out = "a container is running"; }
-          { name = "a container running past 24 h: red with its age";
-            setup = hoursAgo 30; env.STUB_DOCKER_PS = "abc123"; push = red "linux-6.18.60-unbooted-30h"; }
-          { name = "docker unread: deferred and said, never read as idle";
-            env.STUB_DOCKER_RC = "1"; push = green; out = "docker could not be read"; }
-          { name = "the debt's clock unreadable: restarted and said";
-            setup = "printf garbage > state/since"; env.STUB_DOCKER_PS = "abc123"; push = green; out = "its clock restarts"; }
-          { name = "a boot fact unreadable: said, no reboot"; setup = "rm old/kernel"; push = red "kernel-facts-unread"; }
-          { name = "the new system's entry is gone (26.11's rename): refused, never rebooted without a net";
-            setup = "rm entries/nixos-generation-90.conf"; push = red "linux-6.18.60-no-boot-entry"; }
-          { name = "no entry boots the running kernel: refused, never rebooted without a net";
-            setup = "rm entries/nixos-generation-9.conf entries/nixos-generation-87.conf entries/nixos-generation-88.conf";
-            push = red "linux-6.18.60-no-fallback-entry"; }
-          { name = "the default cannot be set: no reboot, no marker";
-            env.STUB_SET_DEFAULT = "fail"; push = red "linux-6.18.60-one-try-unset"; }
-          { name = "the one shot cannot be set: no reboot, no marker";
-            env.STUB_SET_ONESHOT = "fail"; push = red "linux-6.18.60-one-try-unset"; }
-          { name = "the one shot does not read back: no reboot, no marker";
-            env.STUB_SET_ONESHOT = "lie"; push = red "linux-6.18.60-one-try-unset"; out = "do not read back"; }
-          { name = "bootctl unreadable after the writes: no reboot, no marker";
-            env.STUB_BOOTCTL_STATUS = "fail"; push = red "linux-6.18.60-one-try-unset"; }
-        ];
-      };
+        # A debt, and no reboot: the stub's `reboot` fails any of these that tries.
+        { name = "tried already: no retry, red at once";
+          setup = "printf '%s\\n' \"$(readlink -e new/kernel) $(readlink -e new/initrd) $(readlink -e new/kernel-modules)\" > state/tried";
+          push = red "linux-6.18.60-tried-running-linux-6.18.59"; out = "not retrying"; }
+        { name = "the marker unreadable: refused, never read as untried";
+          setup = "mkdir state/tried"; push = red "linux-6.18.60-tried-unread"; }
+        { name = "a container running: deferred, the row green";
+          env.STUB_DOCKER_PS = "abc123"; push = green; out = "a container is running"; }
+        { name = "a container running past 24 h: red with its age";
+          setup = hoursAgo 30; env.STUB_DOCKER_PS = "abc123"; push = red "linux-6.18.60-unbooted-30h"; }
+        { name = "docker unread: deferred and said, never read as idle";
+          env.STUB_DOCKER_RC = "1"; push = green; out = "docker could not be read"; }
+        { name = "the debt's clock unreadable: restarted and said";
+          setup = "printf garbage > state/since"; env.STUB_DOCKER_PS = "abc123"; push = green; out = "its clock restarts"; }
+        { name = "a boot fact unreadable: said, no reboot"; setup = "rm old/kernel"; push = red "kernel-facts-unread"; }
+        { name = "the new system's entry is gone (26.11's rename): refused, never rebooted without a net";
+          setup = "rm entries/nixos-generation-90.conf"; push = red "linux-6.18.60-no-boot-entry"; }
+        { name = "no entry boots the running kernel: refused, never rebooted without a net";
+          setup = "rm entries/nixos-generation-9.conf entries/nixos-generation-87.conf entries/nixos-generation-88.conf";
+          push = red "linux-6.18.60-no-fallback-entry"; }
+        { name = "the default cannot be set: no reboot, no marker";
+          env.STUB_SET_DEFAULT = "fail"; push = red "linux-6.18.60-one-try-unset"; }
+        { name = "the one shot cannot be set: no reboot, no marker";
+          env.STUB_SET_ONESHOT = "fail"; push = red "linux-6.18.60-one-try-unset"; }
+        { name = "the one shot does not read back: no reboot, no marker";
+          env.STUB_SET_ONESHOT = "lie"; push = red "linux-6.18.60-one-try-unset"; out = "do not read back"; }
+        { name = "bootctl unreadable after the writes: no reboot, no marker";
+          env.STUB_BOOTCTL_STATUS = "fail"; push = red "linux-6.18.60-one-try-unset"; }
+      ];
+    };
+    checks.x86_64-linux.press-reboot = kernelRebootCheck {
+      unit = "nixci-press-reboot";
+      cases = [
+        # Kernel, initrd and modules changed: the one try, as the tick's — but never deferred.
+        { name = "a new kernel staged: one try, drained, rebooted, nothing pushed";
+          env.STUB_REBOOT = "go"; push = ""; out = "REBOOTED"; }
+        { name = "a new kernel staged and a container running: drained, not deferred, rebooted";
+          env = { STUB_DOCKER_PS = "abc123"; STUB_REBOOT = "go"; }; push = ""; out = "REBOOTED"; }
+        { name = "a self-update tick running: waited out, then rebooted";
+          env = { STUB_TICK = "3"; STUB_REBOOT = "go"; }; push = ""; out = "REBOOTED"; }
+        { name = "systemd refuses the reboot: the runner started again, the unit failed";
+          env.STUB_REBOOT = "refused"; push = ""; rc = 1; out = "STARTED gitlab-runner"; }
+        { name = "a new kernel tried already: refused, the unit failed, no reboot";
+          setup = "printf '%s\\n' \"$(readlink -e new/kernel) $(readlink -e new/initrd) $(readlink -e new/kernel-modules)\" > state/tried";
+          push = ""; rc = 1; out = "not retrying"; }
+        { name = "the staged system's entry is gone: refused, the unit failed, no reboot";
+          setup = "rm entries/nixos-generation-90.conf"; push = ""; rc = 1; out = "is not on the ESP"; }
+        { name = "no entry boots the running kernel: refused, the unit failed, no reboot";
+          setup = "rm entries/nixos-generation-9.conf entries/nixos-generation-87.conf entries/nixos-generation-88.conf";
+          push = ""; rc = 1; out = "nothing to fall back to"; }
+        { name = "a self-update tick outlasting the bound: refused, the unit failed, no reboot";
+          env.STUB_TICK = "forever"; push = ""; rc = 1; out = "a self-update tick has run"; }
+        { name = "a boot fact unreadable: refused, the unit failed, no reboot";
+          setup = "rm old/kernel"; push = ""; rc = 1; out = "could not be read"; }
+
+        # Kernel, initrd and modules unchanged: a plain reboot into the newest entry.
+        { name = "the kernel unchanged: drained, a plain reboot, no loader variable set";
+          setup = level; env.STUB_REBOOT = "plain"; push = ""; out = "REBOOTED"; }
+        { name = "the kernel unchanged, an earlier try's default still set: cleared, then a plain reboot";
+          setup = tryLanded; env.STUB_REBOOT = "plain"; push = ""; out = "cleared"; }
+        { name = "the kernel unchanged, a default set by hand: refused, the unit failed, no reboot";
+          setup = level + "printf nixos-generation-70.conf > default"; push = ""; rc = 1; out = "which this script did not set"; }
+        { name = "the kernel unchanged, a one shot pending: refused, the unit failed, no reboot";
+          setup = level + "printf nixos-generation-70.conf > oneshot"; push = ""; rc = 1; out = "a one-shot entry is set"; }
+        { name = "the kernel unchanged, the loader unreadable: refused, the unit failed, no reboot";
+          setup = level; env.STUB_BOOTCTL_STATUS = "fail"; push = ""; rc = 1; out = "could not be read"; }
+      ];
+    };
 
     # The restart check's own verdicts, against this repo's nixpkgs.
     checks.x86_64-linux.restart-loop-check =
@@ -320,6 +385,10 @@
         # The self-update's tick also boots an installed kernel, with one try at it, when no job
         # is running (manamesh ADR-0097's amendment, [[nixci-reboot-into-kernel]]).
         ./modules/kernel-reboot.nix
+
+        # The press's reboot lane (manamesh ADR-0101, [[press-one-order]]): msa2's press asks this box's
+        # landing state and starts its reboot — the one try above, with the press's turns.
+        ./modules/press-lane.nix
 
         # Dead-man's-switch health push to the estate's Gatus (manamesh ADR-0033): the only
         # CI runner the estate has was, until this, the one host nothing watched.
