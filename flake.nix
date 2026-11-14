@@ -21,9 +21,14 @@
     # this repo's gate runs on msa2's lane, which reaches no forge (ADR-0096's amendment). The
     # forge's push mirror writes the copy, and the press holds it to the commit every repo locks.
     estate-lib = { url = "git+https://gitlab.manamesh.org/architecture/estate-lib?ref=main"; flake = false; };
+    # estate-lib's estate-off.nix alone (modules/estate-off.nix), from a second pin of the same repo.
+    # The first pin cannot move yet: a newer estate-lib changes this box's gate image — gate-image.nix
+    # takes the estate's Nix settings — and that change is parked behind its red gate (manamesh
+    # [[nix-http2-off]], this repo's !76). When the first pin moves, this input goes with it.
+    estate-lib-shutdown = { url = "git+https://gitlab.manamesh.org/architecture/estate-lib?ref=main"; flake = false; };
   };
 
-  outputs = { self, nixpkgs, disko, sops-nix, estate-lib, ... }:
+  outputs = { self, nixpkgs, disko, sops-nix, estate-lib, estate-lib-shutdown, ... }:
     let
       # The kernel reboot's harness, shared by the tick's check and the press's (below).
       kernelRebootCheck = { unit, cases }:
@@ -376,8 +381,9 @@
         # LAN-primary networking with event-driven Wi-Fi failover (HouseWiFi).
         ./modules/lan-wifi-failover.nix
 
-        # Accept the estate's break-glass kill switch (manamesh ADR-0026).
-        ./modules/reaper-target.nix
+        # This box in the estate's shutdown: the user forgebee's run powers it off as (manamesh
+        # ADR-0026; estate-lib's estate-off.nix, from the second pin above).
+        ./modules/estate-off.nix
 
         # Unattended GitOps self-update (headless replacement for nixsurfer's login engine).
         ./modules/self-update.nix
@@ -418,7 +424,7 @@
           system.configurationRevision = self.rev or self.dirtyRev or "dirty";
         })
       ];
-      specialArgs = { inherit self estate-lib; };
+      specialArgs = { inherit self estate-lib estate-lib-shutdown; };
     };
   };
 }

@@ -37,6 +37,23 @@
         "url": "https://gitlab.manamesh.org/architecture/estate-lib"
       }
     },
+    "estate-lib-shutdown": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794665411,
+        "narHash": "sha256-7sb93uBL2f7vnmNkW45gN2fU57cN7dgLdpl8azlpz+M=",
+        "ref": "main",
+        "rev": "f5a2264a8b9cb3aa6bd02c9d1f4c55c21c792621",
+        "revCount": 19,
+        "type": "git",
+        "url": "https://gitlab.manamesh.org/architecture/estate-lib"
+      },
+      "original": {
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.manamesh.org/architecture/estate-lib"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1793865203,
@@ -57,6 +74,7 @@
       "inputs": {
         "disko": "disko",
         "estate-lib": "estate-lib",
+        "estate-lib-shutdown": "estate-lib-shutdown",
         "nixpkgs": "nixpkgs",
         "sops-nix": "sops-nix"
       }
