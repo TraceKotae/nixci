@@ -132,23 +132,25 @@
 
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
 
-  # Estate nix cache (manamesh ADR-0060; the 2nd proving lane, 2026-07-31 — nixsurfer is
-  # the consented lane, this box is the UNATTENDED one): msa2 pre-builds this repo's
-  # main-tip toplevel within ~15 min of every push and serves its store SIGNED on the
-  # mesh, so the self-update's `nixos-rebuild switch` — and every host-level nix build
-  # the CI runner does — substitutes from msa2's warm store first (priority 30 beats
-  # cache.nixos.org's 40; closes the ADR-0057 "substitution-bound N100" gap for paths
-  # msa2 holds). NEVER a dependency: cache/mesh down = fast fall-through to the old
-  # behavior (connect-timeout/fallback below). The name resolves via netbird's
-  # rewritten resolv.conf on the HOST only — docker CI containers pin public DNS
-  # (daemon.settings.dns above) and simply never see the cache, by design.
-  # Track cache-vs-local per update: journalctl -u nixci-self-update, `copying path …
-  # from 'http://nixcache…'` vs `building …drv` (manamesh docs/runbook-nixcache.md).
-  nix.settings.extra-substituters = [ "http://nixcache.manamesh.org:5000" ];
-  nix.settings.extra-trusted-public-keys = [ "nixcache.manamesh.org-1:vLemMlmb/7Bq7oP6Tzwih/gS1xc2yPQwPWNheh8Qfp4=" ];
-  nix.settings.connect-timeout = 5;
-  nix.settings.fallback = true;
-  nix.settings.narinfo-cache-negative-ttl = 60;
+  # The estate's cache (manamesh ADR-0060, as ADR-0102's decision 2 has it since 2026-11-14):
+  # harmonia on msa2's host serves what msa2's store holds, and this box's Nix asks it before
+  # cache.nixos.org (its priority 30 beats cache.nixos.org's 40). The settings are estate-lib's
+  # nix-cache.nix, which this line hands the cache's address — by value, like every estate host's
+  # (re-pin if msa2 ever re-enrols), and the one spelling of it in this repo: the gate image reads
+  # it from here (modules/forge-runners.nix), since a job container rides public resolvers and
+  # never resolved the cache's name.
+  # NO KEY comes with it since that day (Daniel: "1. agree."). From 2026-07-31 this box trusted
+  # msa2's own signature, so that a system msa2 had pre-built arrived whole; in practice the box
+  # ticks before msa2 has built the commit and built its own anyway — its landing of 2026-11-14
+  # built all 26 changed derivations itself in 33 s. Now it trusts cache.nixos.org's key alone, as
+  # every x86 box does, and the module refuses a build that adds another: it takes from msa2
+  # what cache.nixos.org signed and what is named by its own content, and builds its own system.
+  # NEVER a dependency: a Nix run tries a cache that does not answer five times, 5 s each — about
+  # half a minute, measured on wallbee on 2026-11-14 — then passes it over and fetches from
+  # cache.nixos.org; a download that breaks midway ends in a build.
+  # Track cache-vs-local per update: journalctl -u nixci-self-update, `copying path … from
+  # 'http://100.94.12.253:5000'` vs `building …drv` (manamesh docs/runbook-nixcache.md).
+  manamesh.nixCache.url = "http://100.94.12.253:5000";
 
   # CI churn writes into the store and GC is the only thing that ever shrinks it
   # (msa2 ci-runner idiom). Weekly GC moved to modules/estate-gc.nix (manamesh

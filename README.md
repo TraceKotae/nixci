@@ -32,7 +32,7 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 
 | File | Purpose |
 |------|---------|
-| `flake.nix` | Inputs (nixpkgs 26.05, disko, sops-nix, and `estate-lib` — the code the estate's repos share, its files only, from the read-only copy on msa2's GitLab: this repo's gate runs on msa2's lane, which reaches no forge; manamesh ADR-0096 and its amendment) + the `nixci` host; stamps `configurationRevision`. The gate builds the runner pin, the health publisher's every verdict through estate-lib's harness (`checks.x86_64-linux.health-publisher`) and the restart check (`checks.x86_64-linux.restart-loop-check`). The gate builds the errexit lint over every unit script and this repo's `.sh` and `.nix` files (`checks.x86_64-linux.unit-scripts`) and holds the PATH check to be one of the system's own checks (`checks.x86_64-linux.unit-path-declared`): that check, estate-lib's `unit-path-module.nix`, runs in the system's build at this box's own switch, and a unit that calls a program its PATH does not reach fails it, named, before the box switches (manamesh ADR-0096's 2026-10-29 amendment). |
+| `flake.nix` | Inputs (nixpkgs 26.05, disko, sops-nix, and `estate-lib` — the code the estate's repos share, its files only, from the read-only copy on msa2's GitLab: this repo's gate runs on msa2's lane, which reaches no forge; manamesh ADR-0096 and its amendment) + the `nixci` host; stamps `configurationRevision`. The gate builds the runner pin, the health publisher's every verdict through estate-lib's harness (`checks.x86_64-linux.health-publisher`) and the restart check (`checks.x86_64-linux.restart-loop-check`). The gate builds the errexit lint over every unit script and this repo's `.sh` and `.nix` files (`checks.x86_64-linux.unit-scripts`) and holds the PATH check to be one of the system's own checks (`checks.x86_64-linux.unit-path-declared`): that check, estate-lib's `unit-path-module.nix`, runs in the system's build at this box's own switch, and a unit that calls a program its PATH does not reach fails it, named, before the box switches (manamesh ADR-0096's 2026-10-29 amendment). The system also imports estate-lib's `nix-settings.nix` (HTTP/2 off), `reverse-path.nix` (strict reverse-path filtering through NixOS 26.11) and `nix-cache.nix` («The estate's cache»). |
 | `configuration.nix` | systemd-boot, NetworkManager (LAN primary, Wi-Fi failover — `modules/lan-wifi-failover.nix`), SSH over the mesh only — the LAN side, docker0 included, takes udp/51820 and nothing else (manamesh ADR-0068 #6), and nothing is forwarded that no rule allows: FORWARD's policy is DROP (#11) — root's console password as the physical way in, sops, NetBird agent, docker. |
 | `hardware-configuration.nix` | Hand-authored from a live audit (Alder Lake-N AHCI, r8169 GbE, UEFI). |
 | `disko.nix` | Wipes the SATA SSD: 1 GiB ESP + ext4 root. Stateless box — nothing to back up. |
@@ -45,7 +45,7 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `modules/self-update.nix` | q15min at :14/:29/:44/:59 UTC: pull `main` from msa2's GitLab (read-only deploy token over the mesh) + `nixos-rebuild switch` on new rev, then the kernel's check below — or, when the press's stage marker is in what the tick brings, `nixos-rebuild boot` and a wait for the press's reboot (*How updates work*, below). The pull is estate-lib's `press-note-fetch`, which ends a tick clean while a press has said msa2's GitLab is away. The mechanism is estate-lib's `self-update.nix` since 2026-11-10 — this file's own until forgebee took the same one (manamesh [[forgebee-updates-itself]]); this file hands it nixci's repo, token, calendar and kernel check, and the unit, timer and script kept their store paths. |
 | `modules/kernel-reboot.nix` | Boots the kernel the box has installed, with one try at it, when no job is running; `panic=10` and `boot.panic_on_fail`; pushes `reboot_nixci` (*Its kernel*, below). Its second unit, `nixci-press-reboot`, boots the system the press staged, when the press asks (*The press's reboot*, below). |
 | `modules/press-lane.nix` | The press's reboot lane: msa2's press logs in as `reboottrigger` with its reboot-lane key, which can only ask `status` — the booted system, the boot id and the stage's files under `/var/lib/nixci/state` — or `reboot`, which starts `nixci-press-reboot` and returns. The lane is estate-lib's `reboot-lane.nix`, the press's on nas and kopia too; msa2 -> nixci:22 is manamesh's netbird `srv_acc_nixci_ssh_tcp`. |
-| `modules/estate-off.nix` | This box in the estate's shutdown (manamesh ADR-0026): estate-lib's `estate-off.nix` — the user `estate-off`, whose one key, forgebee's, can say `off` (a plain poweroff) or `ready`, which changes nothing and is what forgebee's check asks around the clock — handed a copy of the runner's public key from manamesh's `control/estate-off/order.json`. It replaced the copy of the retired reaper's user on 2026-11-14. ⚠ The module comes from a second pin of estate-lib, `estate-lib-shutdown`: the first is held until the gate image's Nix settings land (manamesh [[nix-http2-off]], !76), and the second goes when it moves. |
+| `modules/estate-off.nix` | This box in the estate's shutdown (manamesh ADR-0026): estate-lib's `estate-off.nix` — the user `estate-off`, whose one key, forgebee's, can say `off` (a plain poweroff) or `ready`, which changes nothing and is what forgebee's check asks around the clock — handed a copy of the runner's public key from manamesh's `control/estate-off/order.json`. It replaced the copy of the retired reaper's user on 2026-11-14. |
 | `modules/estate-gc.nix` | Weekly GC, Mon 02:30 (manamesh ADR-0079): generations 30d + keep-2 floor, store GC, receipt + Gatus `gc_nixci-gc` verdict; the docker phase on since 2026-09-04 (the loaded job image is the keep-set, pulled job images ride the 90 d belt). |
 | `secrets/nixci.yaml` | sops ciphertext: NetBird setup key + Wi-Fi PSK env (`wifi-psk-env`: this box's own key on HouseWiFi, the estate boxes' own Wi-Fi — VLAN 36, bound to its Wi-Fi MAC; the controller holds the same, manamesh `control/lan`). (`github-runner-pat` and the retired `nixci-deploy-key` were swept out 2026-08-10.) |
 | `secrets/gitlab.yaml` | sops ciphertext: the self-update deploy-token pair (username + secret). |
@@ -183,6 +183,33 @@ has said red, and the way on is the break-glass below — or a newer press.
 - **Gate wedged:** the gate's recovery is manamesh ADR-0070 §7 — over the mesh, or at
   this console.
 
+## The estate's cache
+
+The box's Nix and both gate lanes ask **harmonia on msa2** before cache.nixos.org (manamesh
+ADR-0102, decision 2; estate-lib's `nix-cache.nix` and `gate-image.nix`): msa2's store serves what
+it already holds at the LAN's speed, where the route to cache.nixos.org sometimes crawls — a gate
+here timed out twice on one 47.5 MB file on 2026-11-10. `configuration.nix` holds the cache's
+address once, msa2's host on the mesh, and `modules/forge-runners.nix` hands the same address to
+the gate image. The mesh lets this box reach it as a member of `srv_acc_nixcache` (manamesh
+`netbird/groups.tf`), and a job container leaves the box as this host, so the same grant covers
+the lanes.
+
+- **No new trust.** The box and its jobs trust cache.nixos.org's key and no other; the module
+  refuses a system that adds one, and the image's `nix.conf` is written with that key alone. So
+  each takes from msa2 what cache.nixos.org signed and what is named by its own content — a
+  source tree, an image — and builds the rest itself: a gate's verdict never rests on a build of
+  msa2's. Until 2026-11-14 the host trusted msa2's own signature too, for a pre-built system that
+  rarely arrived in time (`configuration.nix` has the measurement).
+- **Never needed.** With msa2 down or the mesh away a Nix run tries the cache five times, 5 seconds
+  each — about half a minute, measured on wallbee on 2026-11-14 — then passes it over and fetches
+  from cache.nixos.org as it did before; a download that breaks midway ends in a build. Nothing
+  pages when the cache cannot be reached.
+- **Reading it.** A landing's journal and a job's log say where each path came from:
+  `copying path '…' from 'http://100.94.12.253:5000'` is the cache, `from
+  'https://cache.nixos.org'` the internet, `building '…drv'` this box. Whether the cache answers:
+  `curl -s http://100.94.12.253:5000/nix-cache-info` on the box, and from a job's seat
+  `sudo docker run --rm forge-gate:nix nix --extra-experimental-features nix-command store info --store http://100.94.12.253:5000`.
+
 ## The gate's job image and its cache (2026-09-04)
 
 Two design notes, recorded here because both are new to the estate (manamesh
@@ -198,7 +225,9 @@ docker-loaded at every converge. The image is a root layer only: a static busybo
 bash and a static nix are *copied* into `/bin` (the real binaries — `nixStatic`'s own
 `bin/` is links into its component package, and a link into the store would dangle), the
 CA bundle is a real file under `/etc/ssl/certs`, and `/etc/nix/nix.conf` keeps the
-official image's contract (`sandbox = false`, `build-users-group = nixbld`, 32 build users).
+official image's contract (`sandbox = false`, `build-users-group = nixbld`, 32 build users),
+the settings every estate Nix runs with, from estate-lib's `nix-settings.nix` (HTTP/2 off), and
+the estate cache's lines («The estate's cache»).
 Nothing in the image resolves into `/nix/store`, so a volume mounted over `/nix` can never
 hide a piece the job needs — the failure that held the estate press's gate-image line
 (`shell not found`, 2026-09-04: gitlab-runner's shell probe found no real `/bin/bash` or
@@ -208,7 +237,9 @@ nix version is this repo's `flake.lock` and moves on every estate press; the gat
 name no image at all (a job that names none gets the runner's default).
 
 **The volume is a cache, and the roots say what stays warm.** `forge-gate-nix` is a
-docker named volume mounted over `/nix` for every forge-gate job (unkeyed since
+docker named volume mounted over `/nix` for every job of both lanes — forge-gate's, and since
+2026-11-14 forgepi-gate's, forgebee's gate, which started every run on an empty store until then
+(Daniel: one volume and one collector) — (unkeyed since
 2026-09-04 — the three pin-keyed volumes before it were snapshots of a job image and
 were deleted once). Docker seeds an *empty*
 named volume from the image's own `/nix`, so `forge-gate-nix-volume.service` creates it

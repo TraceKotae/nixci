@@ -21,14 +21,9 @@
     # this repo's gate runs on msa2's lane, which reaches no forge (ADR-0096's amendment). The
     # forge's push mirror writes the copy, and the press holds it to the commit every repo locks.
     estate-lib = { url = "git+https://gitlab.manamesh.org/architecture/estate-lib?ref=main"; flake = false; };
-    # estate-lib's estate-off.nix alone (modules/estate-off.nix), from a second pin of the same repo.
-    # The first pin cannot move yet: a newer estate-lib changes this box's gate image — gate-image.nix
-    # takes the estate's Nix settings — and that change is parked behind its red gate (manamesh
-    # [[nix-http2-off]], this repo's !76). When the first pin moves, this input goes with it.
-    estate-lib-shutdown = { url = "git+https://gitlab.manamesh.org/architecture/estate-lib?ref=main"; flake = false; };
   };
 
-  outputs = { self, nixpkgs, disko, sops-nix, estate-lib, estate-lib-shutdown, ... }:
+  outputs = { self, nixpkgs, disko, sops-nix, estate-lib, ... }:
     let
       # The kernel reboot's harness, shared by the tick's check and the press's (below).
       kernelRebootCheck = { unit, cases }:
@@ -382,7 +377,7 @@
         ./modules/lan-wifi-failover.nix
 
         # This box in the estate's shutdown: the user forgebee's run powers it off as (manamesh
-        # ADR-0026; estate-lib's estate-off.nix, from the second pin above).
+        # ADR-0026; estate-lib's estate-off.nix).
         ./modules/estate-off.nix
 
         # Unattended GitOps self-update (headless replacement for nixsurfer's login engine).
@@ -418,13 +413,25 @@
         # system's build — at this box's own switch, since the gate builds no system — fails on a
         # unit that calls a program its PATH does not reach, before the box switches.
         "${estate-lib}/unit-path-module.nix"
+        # The settings every estate Nix runs with (estate-lib, manamesh ADR-0096's amendment of
+        # 2026-11-10): HTTP/2 off, so each download from cache.nixos.org gets a connection of its
+        # own. The gate image's nix.conf carries the same, from the same file.
+        "${estate-lib}/nix-settings.nix"
+        # Strict reverse-path filtering, which NixOS 26.11 would make loose (estate-lib, manamesh
+        # ADR-0068's amendment #13 — Daniel: "keep strict"); on 26.05 it changes nothing.
+        "${estate-lib}/reverse-path.nix"
+        # This box's Nix asks the estate's cache first — msa2's store, over the mesh — and trusts
+        # cache.nixos.org's key alone for it, which the module holds at the build (estate-lib,
+        # manamesh ADR-0102 decision 2). configuration.nix hands it the cache's address, and
+        # modules/forge-runners.nix hands the same address to the gate image.
+        "${estate-lib}/nix-cache.nix"
         # Stamp the running config's git revision so self-update's cheap check can compare
         # `git rev-parse HEAD` against `nixos-version --json .configurationRevision`.
         ({ self, ... }: {
           system.configurationRevision = self.rev or self.dirtyRev or "dirty";
         })
       ];
-      specialArgs = { inherit self estate-lib estate-lib-shutdown; };
+      specialArgs = { inherit self estate-lib; };
     };
   };
 }

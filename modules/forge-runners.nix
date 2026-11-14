@@ -64,11 +64,30 @@
 # build; that is every architecture gate since 2026-09-04. The estate press moves this
 # box's flake.lock, so the gate's nix version now moves on every press and is named in the
 # receipt's `siblings:` clause — one home, moved by the machinery.
+#
+# ADDENDUM 2026-11-14 (manamesh [[harmonia-store]], ADR-0102 decision 2) — BOTH LANES ASK THE
+# ESTATE'S CACHE FIRST, AND SHARE ONE /nix. Two more of the paragraphs above are the record of
+# what was decided and no longer what runs:
+#   * "substitution from the estate nixcache … is deliberately NOT taken" (Daniel, 2026-08-08) is
+#     replaced by ADR-0102: the gate image's nix.conf names harmonia on msa2's host beside
+#     cache.nixos.org, by the address configuration.nix holds — a job container rides public
+#     resolvers and reaches the mesh as this host, whose membership of `srv_acc_nixcache` covers
+#     it (measured 2026-11-14: a job-shaped container reached msa2:5000). A job trusts
+#     cache.nixos.org's key alone, the only key estate-lib's gate-image.nix writes, so a gate's
+#     verdict never rests on a build of msa2's; with msa2 away a job fetches from cache.nixos.org
+#     as before.
+#   * "forgepi-gate and every other eval-only job stay ephemeral": forgepi-gate — forgebee's gate
+#     since forgepi retired — mounts the same `forge-gate-nix` volume forge-gate does (Daniel,
+#     2026-11-14: one volume and one collector, not a second of each). Its job started every run
+#     on an empty store and timed out on a slow night (2026-11-10). The collector already waits
+#     behind any container that mounts the volume, whichever lane started it.
 let
   # The default job image: this box's own build, loaded under a FIXED tag (header addendum;
   # estate-lib's gate-image.nix is the recipe, modules/ci-images.nix the loader). One value, read
   # by the runner entries, the loader and the cache module — never spelled twice.
-  gateImageDrv = import "${estate-lib}/gate-image.nix" { inherit pkgs; };
+  # Handed the estate cache's address, the one configuration.nix sets (header addendum of
+  # 2026-11-14): the image's nix.conf then asks the cache as this box's own daemon does.
+  gateImageDrv = import "${estate-lib}/gate-image.nix" { inherit pkgs; cache = config.manamesh.nixCache.url; };
   gateImage = "${gateImageDrv.imageName}:${gateImageDrv.imageTag}";
 
   # forge-gate's persistent /nix cache (the header's child-7 decision, on its new terms —
@@ -134,6 +153,11 @@ let
       "gitlab.manamesh.org:100.94.197.53"
     ];
     dockerDisableCache = true; # hermetic jobs — no cache volumes shared between runs
+    # The one deliberate exception to "no state between runs" on this box, for both lanes since
+    # 2026-11-14 (header addenda): dockerDisableCache above still kills the runner's IMPLICIT cache
+    # volumes; this explicit /nix volume is a cache only, never a failure mode (estate-lib's
+    # nix-cache-volume.nix).
+    dockerVolumes = [ "${gateNixVolume}:/nix" ];
     dockerPullPolicy = "if-not-present"; # digest-pinned; no per-job registry round-trip
     # limit is the knob that actually binds — measured 2026-08-13 (manamesh
     # nixci-runner-concurrency): with concurrent=4 live for two days, the daemon never
@@ -247,13 +271,7 @@ in
     # line got its 4, then its 5 — and its 2, with the cold run's numbers.
     settings.concurrent = 2;
     services = {
-      # The one non-ephemeral entry (header: the child-7 decision, on the addendum's
-      # terms). dockerDisableCache still kills the runner's IMPLICIT cache volumes; this
-      # explicit /nix volume is the single deliberate exception to "no state between runs"
-      # on this box — a cache only, never a failure mode (estate-lib's nix-cache-volume.nix).
-      forge-gate = mkGate "forge-runner-env" 2 // {
-        dockerVolumes = [ "${gateNixVolume}:/nix" ];
-      };
+      forge-gate = mkGate "forge-runner-env" 2;
       forgepi-gate = mkGate "forgepi-runner-env" 1;
     };
   };
