@@ -15,8 +15,9 @@ ephemeral slots retired on 2026-08-10 with the estate's GitHub exit (manamesh
 > **msa2's GitLab** — `https://gitlab.manamesh.org/manamesh/nixci` — hosted **and**
 > gated there (ADR-0070 §4 as revised: the CI box gates every *other* architecture
 > repo, so its own config is the one deliberate exception to nixci-gates-all; a
-> runner must never gate its own fix). The gate is msa2's untagged `manamesh-ci`
-> lane (`.gitlab-ci.yml`); ADR-0057 §5's `ubuntu-latest` lane is retired. The
+> runner must never gate its own fix). The gate is msa2's `nixci-gate` lane
+> (`.gitlab-ci.yml`), a lane of its own since 2026-11-14, when it left the untagged
+> `manamesh-ci` lane; ADR-0057 §5's `ubuntu-latest` lane is retired. The
 > GitHub copy is frozen — read-only history, archived at manamesh's
 > forge-cut-github.
 
@@ -36,7 +37,7 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `configuration.nix` | systemd-boot, NetworkManager (LAN primary, Wi-Fi failover — `modules/lan-wifi-failover.nix`), SSH over the mesh only — the LAN side, docker0 included, takes udp/51820 and nothing else (manamesh ADR-0068 #6), and nothing is forwarded that no rule allows: FORWARD's policy is DROP (#11) — root's console password as the physical way in, sops, NetBird agent, docker. |
 | `hardware-configuration.nix` | Hand-authored from a live audit (Alder Lake-N AHCI, r8169 GbE, UEFI). |
 | `disko.nix` | Wipes the SATA SSD: 1 GiB ESP + ext4 root. Stateless box — nothing to back up. |
-| `.gitlab-ci.yml` | The gate: `flake check` — which builds `checks.gitlab-runner`, the runner pin run against its pinned version — + explicit toplevel eval, UNTAGGED on msa2's `manamesh-ci` lane — never this box's own runner. |
+| `.gitlab-ci.yml` | The gate: `flake check` — which builds `checks.gitlab-runner`, the runner pin run against its pinned version — + explicit toplevel eval, on msa2's `nixci-gate` lane (`tags: [nixci-gate]`) — never this box's own runner. It names no image: the lane's is `forge-gate:nixci-gate`, estate-lib's gate image built from manamesh's nixpkgs, which asks the estate's cache first; so the check's nix is manamesh's, and this box's own nix stays this repo's (manamesh `app/gitlab-runner/README.md`, «nixci-gate»). |
 | `modules/forge-runners.nix` | The two GitLab gate runner entries (forge instance runner + msa2's `nix`-tagged lane) — docker executor, never shell; both default to the box's own job image. Job containers reach no private address (`MANAMESH-LAN` in `DOCKER-USER`, manamesh ADR-0068), which the fence tells by source address — so docker's only address pool is that range, `172.16.0.0/12` (ADR-0063), and the build refuses any other pool, a missing one, or a `bip`/`fixed-cidr` (since 2026-10-16). |
 | `modules/gitlab-runner-release.nix` | The `gitlab-runner` daemon as GitLab's own statically linked release binary — `version` and GitLab's `hash`, one per line, the line contract the estate press rewrites; the install check refuses any version but the pinned one (manamesh [[gitlab-runner-floor]], 2026-10-27). |
 | `modules/ci-images.nix` | The loader: docker-loads the job image onto this box's daemon at every converge under its fixed tag (manamesh's `hosts/msa2/ci-images.nix` mold, same option and unit names). |
