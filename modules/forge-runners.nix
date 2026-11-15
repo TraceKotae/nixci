@@ -165,8 +165,9 @@ let
     # wait traced to both slots busy (one flake-check + one other). Since 2026-09-04
     # (Daniel's resizing, below at `concurrent`) the entry's limit is the global width
     # for forge-gate and ONE for forgepi-gate: the forge instance carries every
-    # architecture gate, the forgepi entry one repo's, and the memory arithmetic wants
-    # at most two job containers on the box at once.
+    # architecture gate, the forgepi entry one repo's. The box as a whole is capped by
+    # `concurrent` (four job containers since 2026-11-15, two before): forgepi-gate's one
+    # job shares those, and waits while forge-gate holds them all.
     limit = limit;
     # Per-job memory ceiling (Daniel's 3g, 2026-08-13; RAISED to 5g 2026-09-01 with a
     # measurement, exactly as the previous sizing prescribed). The heavier job class
@@ -178,7 +179,9 @@ let
     # designed. 5g holds ~1.4 GiB of headroom over the new class (the old sizing's
     # ratio). Eyes open on the arithmetic, updated: 5 x 5g = 25g far EXCEEDS the
     # ~14 GiB available — caps are limits, not reservations; measured co-occurrence of
-    # heavy checks is <=2 (2 x 5g fits), and zram (7.7g) + systemd-oomd back the tail.
+    # heavy checks is <=2 (2 x 5g fits), and zram (7.7g) backs the tail (systemd-oomd was
+    # named here too, and never did: it watches no cgroup on this box — the 2026-11-15
+    # paragraph below).
     # A job that hits the cap OOMs visibly in its trace; raise deliberately, with a
     # measurement — this line's own history is the procedure.
     # RAISED to 8g and then 12g on 2026-09-04, with a measurement each time (manamesh
@@ -193,7 +196,7 @@ let
     # NixOS evaluation inside the same process (samples during a warm run read
     # 0.55–2.41 GiB across concurrent jobs, not a clean baseline; manamesh
     # [[gate-realisation-memory]] measures it and reshapes the gate so one process never
-    # holds the whole estate). 12g is the interim: the width above is TWO, so one cold or
+    # holds the whole estate). 12g is the interim: the width above was TWO, so one cold or
     # big-bump flake-check at the cap beside one warm or eval-only job (<= ~4.6 GB) is
     # ~16.6 GB against 16 GB RAM + 7.7g zram; two heavy jobs at once are both warm in
     # practice (an MR's gate beside a main push's), and two cold runs at once is a case
@@ -201,6 +204,19 @@ let
     # reservations. A job that hits the cap OOMs visibly in its trace, red and
     # re-runnable; raise deliberately, with a measurement — this line's own history is
     # the procedure.
+    # FOUR WIDE since 2026-11-15, the cap unchanged (manamesh [[nixci-four-wide]]; Daniel:
+    # runners do not reserve RAM). Peaks per job from this box's per-container lines,
+    # 2026-11-08 -> 15, page cache included: the lints 60-220 MiB; authentik-walk 1.1-1.3 GiB
+    # and kestra-validate ~1.1 GiB; the other repos' gates 0.7-2.0 GiB (estate-lib once 6.2);
+    # manamesh's flake-check a median 6.2 GiB, mostly cache, up to the cap. A warm manamesh
+    # pipeline — flake-check beside three lints — sits well inside RAM. The tail is a cold or
+    # big-bump flake-check at the cap beside three heavy jobs, ~12 + 3 x 2 GiB against
+    # 15.4 GiB RAM + 7.7 GiB zram: the box swaps into zram, and past it the KERNEL's OOM killer
+    # takes the largest process — a job's nix — exit 137, red and re-runnable. systemd-oomd
+    # runs here and watches no cgroup (`oomctl`, 2026-11-15); it stays that way, since a
+    # pressure kill would take jobs zram can carry. Witnesses: a job's own memory.peak line,
+    # the per-container lines (manamesh tools/README.md, «Elsewhere»), `oom-kill` in this
+    # box's journal.
     registrationFlags = [ "--docker-memory 12g" ];
   };
 in
@@ -245,6 +261,15 @@ in
     # watcher has no runner arm, since `/runners` needs a Maintainer token it does not hold.
     # A broken runner still cannot block its own fix: this repo gates on msa2's lane.
     package = pkgs.callPackage ./gitlab-runner-release.nix { };
+    # FOUR since 2026-11-15 (Daniel, manamesh [[nixci-improvements]]: "since the smaller
+    # checks run anyhow and runners dont "reserve" ram - perhaps we can "just" widen the lane
+    # to 4 parallel jobs"). At two, flake-check held one slot while a manamesh pipeline's dozen
+    # lints queued one behind another in the other, about as long as flake-check itself
+    # (434 green pipelines, 2026-11-02 -> 15: a merge request's gate a median 175 s,
+    # flake-check 146 s of it); four spreads the lints over three slots beside it. The box was
+    # busy little of the time — one job running ~9% of it, both slots ~6%. forge-gate's limit
+    # is four too; forgepi-gate's one job shares the four. The memory side is the cap's
+    # 2026-11-15 paragraph in mkGate. The paragraph below is the 2026-09-04 record.
     # TWO since 2026-09-04 (Daniel: "the 5 GB cap comes from a renovate area" — fewer,
     # bigger jobs). FIVE was the bot-era sizing (2026-08-13, manamesh
     # nixci-runner-concurrency — three concurrent bot MRs x one gate each + the renovate
@@ -268,10 +293,11 @@ in
     # One core fewer than slots is fine on substitution-bound work (overlapping heavy
     # checks showed NO duration inflation vs solo). PSI and the job-queue wait stay the
     # witnesses if that stops being true; raise then, with a measurement, the way this
-    # line got its 4, then its 5 — and its 2, with the cold run's numbers.
-    settings.concurrent = 2;
+    # line got its 4, then its 5 — and its 2, with the cold run's numbers, and its 4 again
+    # with the lints' queue.
+    settings.concurrent = 4;
     services = {
-      forge-gate = mkGate "forge-runner-env" 2;
+      forge-gate = mkGate "forge-runner-env" 4;
       forgepi-gate = mkGate "forgepi-runner-env" 1;
     };
   };

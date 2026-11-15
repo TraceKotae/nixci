@@ -82,7 +82,7 @@ stopped). **Package updates**: the estate press resolves this repo (manamesh
 `nix flake update` here and lands it as its own gated, sha-pinned MR on msa2's
 lane. (The press-fired Renovate pair lane this replaced retired 2026-08-18, ADR-0073;
 its renovate.json here was deleted 2026-08-22.) A switch may interrupt in-flight CI
-jobs — up to two, the runner's `concurrent` — accepted, re-run them. A switch never changes the
+jobs — up to four, the runner's `concurrent` — accepted, re-run them. A switch never changes the
 running kernel; *Its kernel*, below, does that.
 
 **The runner is GitLab's own release binary** (since 2026-10-27, manamesh
@@ -245,8 +245,9 @@ docker named volume mounted over `/nix` for every job of both lanes — forge-ga
 were deleted once). Docker seeds an *empty*
 named volume from the image's own `/nix`, so `forge-gate-nix-volume.service` creates it
 and makes it non-empty (`/nix/var/nix/gcroots/gate`) before the runner takes a job — no
-image can snapshot itself into it. manamesh's `flake-check` links the three host toplevels
-it built under `/nix/var/nix/gcroots/gate/<sha>/<host>`; `forge-gate-nix-gc.timer` (Mon
+image can snapshot itself into it. A gated repo's job may root what its pipeline built under
+`/nix/var/nix/gcroots/gate/<sha>/` — manamesh's `flake-check` does, and its
+`ci/forge-gate.yml` says what it keeps; `forge-gate-nix-gc.timer` (Mon
 02:30, after the estate GC) keeps the newest six pipeline root dirs and runs
 `nix-collect-garbage` *through the loaded image* (`docker run --rm -v <volume>:/nix
 forge-gate:nix`), deferring while a job that mounts this volume is live, and collecting nothing if no root exists. The receipt is
@@ -258,9 +259,10 @@ cannot find or read. Reset lever: `docker volume rm` with the runner
 stopped, priced at one cold run — and a cold run is the box's heaviest job class: nix's
 own realisation state scales with the number of missing paths (measured 2026-09-04: killed
 at 5g with 4.9 GB anonymous memory, 7.2 GiB after 829 builds under 8g). The runner is
-sized for that since the same day (Daniel): two slots and a 12g per-job cap — fewer,
-bigger jobs — instead of the bot era's five slots and small caps; `forge-runners.nix`
-carries the arithmetic.
+sized for that since the same day (Daniel): a 12g per-job cap — fewer, bigger jobs —
+instead of the bot era's five slots and small caps, two slots then and four since
+2026-11-15, when a pipeline's lints queuing beside flake-check cost more than the memory
+tail; `forge-runners.nix` carries the arithmetic.
 
 ## Install (from NixMain)
 
