@@ -25,6 +25,18 @@
 # times within 30 minutes of this boot (manamesh ADR-0033, ADR-0096). The gate runs this unit's
 # own text into every verdict (flake.nix, `checks.x86_64-linux.health-publisher`).
 #
+# The SSD's own health record (manamesh [[disk-health]] #3, estate-lib's disk-health-check): its
+# verdict, an attribute at its threshold, retired sectors and its wear — this drive keeps no
+# pending or uncorrectable counts — each by name on the row, and a disk it could not read. FIRING
+# ITS RED ON PURPOSE: a healthy disk cannot be made to report a fault, so the drill plants one
+# through the check's seam — one hand run of this unit's own script with SMARTCTL naming a stub on
+# /run that answers both calls, `-j -H -i -A` and `-j -l devstat`, with the disk's real readouts,
+# one field changed. `hosts_nixci` pages on its second red in a row, so a drill that must page runs
+# twice; the next timer run, or `systemctl start health-publisher`, turns it green; remove the stub
+# after. The unit's PATH lives in its environment, not in the script, so the hand run takes both:
+#   s=$(systemctl show health-publisher -p ExecStart --value | grep -o 'path=[^ ;]*' | cut -d= -f2)
+#   env $(systemctl show health-publisher -p Environment --value) SMARTCTL=/run/<stub> "$s"
+#
 # ⭐⭐ WHY THE PREDICATE ASKS THE FORGE, AND NOT JUST systemd. The naive port — disk plus
 # `systemctl --state=failed` — would report a perfectly healthy nixci while no job is ever
 # picked up, which is the very failure this file exists to catch. What makes that gap real
@@ -92,6 +104,15 @@ let
 
   # Push key is <group>_<name> — the endpoint is `nixci` in Gatus group `hosts`.
   endpoint = "hosts_nixci";
+
+  # The box's one disk, the SSD disko.nix installs onto, by the by-id path written down there: a
+  # replaced disk reads `disk-root-unread` until disko.nix names the new one, never another disk's
+  # health under the old name. Its limits are estate-lib's defaults — 0 reallocated sectors, 80 %
+  # worn: raise one here to answer a page that stays, after the disk has been looked at.
+  diskCheck = import "${estate-lib}/disk-health-check.nix" {
+    inherit pkgs;
+    disks.root.path = config.disko.devices.disk.main.device;
+  };
 in
 {
   # Its own file rather than a key in secrets/nixci.yaml — this is the estate's SHARED Gatus
@@ -105,7 +126,8 @@ in
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     path = [ pkgs.curl pkgs.coreutils pkgs.systemd
-             (import "${estate-lib}/restart-loop-check.nix" { inherit pkgs; }) ];
+             (import "${estate-lib}/restart-loop-check.nix" { inherit pkgs; })
+             diskCheck ];
     serviceConfig.Type = "oneshot";
     script = ''
       set -uo pipefail
@@ -136,6 +158,12 @@ in
         "" | *[!0-9]*) err="''${err}root-disk-unread," ;;
         *) if [ "$pct" -ge 90 ]; then err="''${err}root-disk-''${pct}pct,"; fi ;;
       esac
+
+      # The SSD's own health record (estate-lib's disk-health-check, manamesh [[disk-health]]): its
+      # verdict, an attribute at its threshold, retired sectors and its wear, each by name, and a
+      # disk it could not read; its numbers, data written among them, go to this unit's journal.
+      dk=$(disk-health-check) || dk="disks-unread,"
+      err="''${err}''${dk}"
 
       nf=$(systemctl list-units --state=failed --no-legend --plain --no-pager | wc -l) || nf=unread
       case "$nf" in

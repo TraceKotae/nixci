@@ -154,7 +154,8 @@
 
     # The health publisher (modules/health-publisher.nix): the unit's own text, as its unit runs
     # it, into every verdict it owes `hosts_nixci` — a count it cannot read said, never pushed as
-    # none; a unit restarted in a loop named — against estate-lib's stubs, with nixci's own: the
+    # none; a unit restarted in a loop named; the disk check's words pushed as it printed them, and
+    # a check that could not run said — against estate-lib's stubs, with nixci's own: the
     # runner's registration asked of the forge (a call the stub answers, never a push), the two
     # units it asks after, and the collector receipt's age. The shared case "systemd cannot answer"
     # is the failed-unit count's: `is-active` answers by its own variables. The files the unit
@@ -201,7 +202,7 @@
           printf 'CI_SERVER_URL=https://forge.invalid\nCI_SERVER_TOKEN=glrt-stub\n' > runner-env
           touch receipt.json
         '';
-        cases = cases.hostHealthCases "hosts_nixci" ++ [
+        cases = cases.hostHealthCases "hosts_nixci" ++ cases.diskHealthCases "hosts_nixci" ++ [
           { name = "the runner stopped — named"; env.STUB_RUNNER = "inactive";
             push = "${at}success=false&error=gitlab-runner-inactive,"; }
           { name = "the forge refuses the runner's registration — its code named"; env.STUB_VERIFY = "403";
