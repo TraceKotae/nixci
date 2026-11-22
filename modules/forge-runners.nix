@@ -2,11 +2,11 @@
 # The GitLab gate runners — manamesh ADR-0070 §5 as revised 2026-08-08: nixci is the
 # estate's ONE architecture gate box, running two runner entries against two instances:
 #
-#   forge-gate   -> forge.manamesh.org    instance runner: every architecture repo
-#                                         hosted on the forge
-#   forgepi-gate -> gitlab.manamesh.org   project runner: manamesh/forgepi, the one
-#                                         architecture repo living beside msa2's
-#                                         workloads
+#   forge-gate    -> forge.manamesh.org    instance runner: every architecture repo
+#                                          hosted on the forge
+#   forgebee-gate -> gitlab.manamesh.org   instance runner `nixci-runner`, tag `nix`:
+#                                          forgebee's gate, the forge box's repo living
+#                                          beside msa2's workloads (the 2026-11-22 addendum)
 #
 # EXECUTOR: docker, never shell — Daniel 2026-08-08: no unbounded shell execution in
 # CI. A shell job would run with this box's ambient reach (LAN position, mesh identity,
@@ -81,6 +81,15 @@
 #     2026-11-14: one volume and one collector, not a second of each). Its job started every run
 #     on an empty store and timed out on a slow night (2026-11-10). The collector already waits
 #     behind any container that mounts the volume, whichever lane started it.
+#
+# ADDENDUM 2026-11-22 (manamesh [[nixci-improvements]] #4) — `forgepi-gate` IS `forgebee-gate`. The
+# entry kept forgepi's name after forgebee took forgepi's place, and the paragraphs above keep it as
+# the record; it is named after the box whose repo it gates now. GitLab's record was never forgepi's
+# alone: on msa2's GitLab it is instance runner 4, `nixci-runner`, tag `nix`, and the rename leaves
+# it as it is — the module registers the new name with the same token and unregisters the old name's
+# runner manager, the path every change to an entry takes (this box's journal, 2026-11-14 and -15).
+# The secret's key in secrets/forge-runners.yaml stays `forgepi-runner-env` until the token's next
+# rotation: renaming it there is a sops edit for a word.
 let
   # The default job image: this box's own build, loaded under a FIXED tag (header addendum;
   # estate-lib's gate-image.nix is the recipe, modules/ci-images.nix the loader). One value, read
@@ -164,9 +173,9 @@ let
     # held more than 2 forge jobs because THIS cap sat at 2; every multi-minute gate
     # wait traced to both slots busy (one flake-check + one other). Since 2026-09-04
     # (Daniel's resizing, below at `concurrent`) the entry's limit is the global width
-    # for forge-gate and ONE for forgepi-gate: the forge instance carries every
-    # architecture gate, the forgepi entry one repo's. The box as a whole is capped by
-    # `concurrent` (four job containers since 2026-11-15, two before): forgepi-gate's one
+    # for forge-gate and ONE for forgebee-gate: the forge instance carries every
+    # architecture gate, the forgebee entry one repo's. The box as a whole is capped by
+    # `concurrent` (four job containers since 2026-11-15, two before): forgebee-gate's one
     # job shares those, and waits while forge-gate holds them all.
     limit = limit;
     # Per-job memory ceiling (Daniel's 3g, 2026-08-13; RAISED to 5g 2026-09-01 with a
@@ -233,15 +242,16 @@ in
   sops.secrets.forge-runner-env = {
     sopsFile = ../secrets/forge-runners.yaml;
   };
-  sops.secrets.forgepi-runner-env = {
+  sops.secrets.forgebee-runner-env = {
     sopsFile = ../secrets/forge-runners.yaml;
+    key = "forgepi-runner-env"; # its name in the file until the token's next rotation (header, 2026-11-22)
   };
   # The PATH check in this system's build (estate-lib's unit-path-module.nix) reads every shell
   # text a unit runs. NixOS's gitlab-runner module sources each runner's registration file in its
   # configure script, and no build holds a secret, so the check cannot read either — said here,
   # per file, where the files are declared.
   manamesh.unitPath.ok."gitlab-runner.service" = lib.genAttrs
-    (map (s: config.sops.secrets.${s}.path) [ "forge-runner-env" "forgepi-runner-env" ])
+    (map (s: config.sops.secrets.${s}.path) [ "forge-runner-env" "forgebee-runner-env" ])
     (_: "a runner's registration, a secret env file of assignments the module sources at run time; no build holds it");
 
   services.gitlab-runner = {
@@ -268,7 +278,7 @@ in
     # (434 green pipelines, 2026-11-02 -> 15: a merge request's gate a median 175 s,
     # flake-check 146 s of it); four spreads the lints over three slots beside it. The box was
     # busy little of the time — one job running ~9% of it, both slots ~6%. forge-gate's limit
-    # is four too; forgepi-gate's one job shares the four. The memory side is the cap's
+    # is four too; forgebee-gate's one job shares the four. The memory side is the cap's
     # 2026-11-15 paragraph in mkGate. The paragraph below is the 2026-09-04 record.
     # TWO since 2026-09-04 (Daniel: "the 5 GB cap comes from a renovate area" — fewer,
     # bigger jobs). FIVE was the bot-era sizing (2026-08-13, manamesh
@@ -298,7 +308,7 @@ in
     settings.concurrent = 4;
     services = {
       forge-gate = mkGate "forge-runner-env" 4;
-      forgepi-gate = mkGate "forgepi-runner-env" 1;
+      forgebee-gate = mkGate "forgebee-runner-env" 1;
     };
   };
 

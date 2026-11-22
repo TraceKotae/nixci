@@ -245,7 +245,7 @@ name no image at all (a job that names none gets the runner's default).
 
 **The volume is a cache, and the roots say what stays warm.** `forge-gate-nix` is a
 docker named volume mounted over `/nix` for every job of both lanes — forge-gate's, and since
-2026-11-14 forgepi-gate's, forgebee's gate, which started every run on an empty store until then
+2026-11-14 forgebee-gate's (named forgepi-gate until 2026-11-22), forgebee's gate, which started every run on an empty store until then
 (Daniel: one volume and one collector) — (unkeyed since
 2026-09-04 — the three pin-keyed volumes before it were snapshots of a job image and
 were deleted once). Docker seeds an *empty*

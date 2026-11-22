@@ -72,12 +72,12 @@
 # ⭐ WHAT THIS DELIBERATELY DOES NOT ASSERT, so a later session does not read more into a
 # green tile than is there:
 #
-#   - `forgepi-gate` (the msa2-instance registration) is NOT verified, only `forge-gate`.
+#   - `forgebee-gate` (the msa2-instance registration) is NOT verified, only `forge-gate`.
 #     A veto over estate updates must fire for things that genuinely block the estate: the
 #     forge gates every architecture repo, so its death pauses deploys (manamesh ADR-0070
 #     §7), while msa2's GitLab going down would park the train for something the train does
 #     not depend on. That is the illegitimate-veto shape the cadence note below warns
-#     about. forgepi-gate's own failure surfaces at forgepi's gate, loudly, on the next MR.
+#     about. forgebee-gate's own failure surfaces at forgebee's gate, loudly, on the next MR.
 #   - Token EXPIRY is caught when it fires (403 → a named non-200), never in advance. The
 #     verify response carries `token_expires_at`, but reading it means parsing the body
 #     this file just refused to touch.
