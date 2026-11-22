@@ -9,10 +9,10 @@
 # [[harmonia-store]], [[nixci-own-gate-loaded-image]]): `tags: [nixci-gate]`, a lane of msa2's
 # runner that serves this project alone (manamesh `app/gitlab-runner/README.md`, «nixci-gate»).
 # It names no image: the lane's own is `forge-gate:nixci-gate` — estate-lib's gate image, built
-# from manamesh's nixpkgs and loaded on msa2 at every converge, never pulled. So the check's nix
-# is manamesh's, while this box's own nix stays this repo's. That image asks the estate's cache
-# first (`http://nixcache:5000`, the lane's own door to harmonia on msa2) and trusts
-# cache.nixos.org's key alone; with the cache away the job fetches from cache.nixos.org.
+# from manamesh's nixpkgs and loaded on msa2 at every converge, never pulled. So the image's nix
+# is manamesh's; the flake check's is this repo's own (below), and so is this box's. That image
+# asks the estate's cache first (`http://nixcache:5000`, the lane's own door to harmonia on msa2)
+# and trusts cache.nixos.org's key alone; with the cache away the job fetches from cache.nixos.org.
 # Until that day this job ran on msa2's untagged lane in a hand-pinned image of the official Nix
 # container, the last such pin in the estate's gates — its name is left out here on purpose: the
 # update guide's check for it is a grep of this file — on an empty store that fetched everything from
@@ -31,6 +31,20 @@
 # the runner pin — GitLab's release binary fetched against its pinned hash and run
 # against its pinned version (modules/gitlab-runner-release.nix) — so a pin that does not
 # run cannot merge.
+#
+# EVERY CHECK IS BUILT IN THE JOB, EVEN ONE MSA2 HOLDS (since 2026-11-22, manamesh
+# [[gates-build-every-check]], ADR-0070 §5). Since nix 2.32 `nix flake check` builds only the
+# checks it finds missing, and a check whose result a cache offers is not missing to it: nix takes
+# the cache's word without checking a signature and counts the check passed. harmonia offers
+# whatever msa2 holds — the runner pin from the press's builds of this box's system, the restart
+# check from msa2's own — so on the job's empty store both passed without running in all 18 of
+# this gate's runs from 2026-11-14 to 2026-11-22. The check now runs on this repo's
+# `nixVersions.latest` with `--print-out-paths`, which makes nix 2.35 build every check: a result
+# msa2 built is refused for its key (`ignoring substitute … not signed`) and built here, and the
+# paths it built are printed, bare, after `all checks passed!`. The image's nix, 2.34, has no such
+# flag. No witness of its own (Daniel, 2026-11-22): this gate keeps no check's result, so a later
+# nix that stopped building every check under the flag would pass silently here; manamesh's gate,
+# whose last step refuses an output its store lacks, runs the same nix from the same pin.
 
 flake-check:
   tags: [nixci-gate]
@@ -43,7 +57,9 @@ flake-check:
       experimental-features = nix-command flakes
       accept-flake-config = true
   script:
-    - nix shell --inputs-from . nixpkgs#gitMinimal -c nix flake check --print-build-logs
+    - nix_latest=$(nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#nixVersions.latest^out')
+    - '"$nix_latest/bin/nix" --version'
+    - nix shell --inputs-from . nixpkgs#gitMinimal -c "$nix_latest/bin/nix" flake check --print-build-logs --print-out-paths
     # The line that actually gates (see header): explicit eval of the host config.
     - nix shell --inputs-from . nixpkgs#gitMinimal -c nix eval .#nixosConfigurations.nixci.config.system.build.toplevel.drvPath
   timeout: 30m

@@ -37,7 +37,7 @@ Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
 | `configuration.nix` | systemd-boot, NetworkManager (LAN primary, Wi-Fi failover — `modules/lan-wifi-failover.nix`), SSH over the mesh only — the LAN side, docker0 included, takes udp/51820 and nothing else (manamesh ADR-0068 #6), and nothing is forwarded that no rule allows: FORWARD's policy is DROP (#11) — root's console password as the physical way in, sops, NetBird agent, docker. |
 | `hardware-configuration.nix` | Hand-authored from a live audit (Alder Lake-N AHCI, r8169 GbE, UEFI). |
 | `disko.nix` | Wipes the SATA SSD: 1 GiB ESP + ext4 root. Stateless box — nothing to back up. |
-| `.gitlab-ci.yml` | The gate: `flake check` — which builds `checks.gitlab-runner`, the runner pin run against its pinned version — + explicit toplevel eval, on msa2's `nixci-gate` lane (`tags: [nixci-gate]`) — never this box's own runner. It names no image: the lane's is `forge-gate:nixci-gate`, estate-lib's gate image built from manamesh's nixpkgs, which asks the estate's cache first; so the check's nix is manamesh's, and this box's own nix stays this repo's (manamesh `app/gitlab-runner/README.md`, «nixci-gate»). |
+| `.gitlab-ci.yml` | The gate: `flake check` — which builds `checks.gitlab-runner`, the runner pin run against its pinned version — + explicit toplevel eval, on msa2's `nixci-gate` lane (`tags: [nixci-gate]`) — never this box's own runner. It names no image: the lane's is `forge-gate:nixci-gate`, estate-lib's gate image built from manamesh's nixpkgs, which asks the estate's cache first; so the image's nix is manamesh's, and this box's own nix stays this repo's (manamesh `app/gitlab-runner/README.md`, «nixci-gate»). The flake check runs on this repo's `nixVersions.latest` with `--print-out-paths`, which builds every check in the job, even one msa2 already holds (since 2026-11-22, manamesh [[gates-build-every-check]]; the file's header says why). |
 | `modules/forge-runners.nix` | The two GitLab gate runner entries (forge instance runner + msa2's `nix`-tagged lane) — docker executor, never shell; both default to the box's own job image. Job containers reach no private address (`MANAMESH-LAN` in `DOCKER-USER`, manamesh ADR-0068), which the fence tells by source address — so docker's only address pool is that range, `172.16.0.0/12` (ADR-0063), and the build refuses any other pool, a missing one, or a `bip`/`fixed-cidr` (since 2026-10-16). |
 | `modules/gitlab-runner-release.nix` | The `gitlab-runner` daemon as GitLab's own statically linked release binary — `version` and GitLab's `hash`, one per line, the line contract the estate press rewrites; the install check refuses any version but the pinned one (manamesh [[gitlab-runner-floor]], 2026-10-27). |
 | `modules/ci-images.nix` | The loader: docker-loads the job image onto this box's daemon at every converge under its fixed tag (manamesh's `hosts/msa2/ci-images.nix` mold, same option and unit names). |
@@ -205,8 +205,11 @@ the lanes.
   refuses a system that adds one, and the image's `nix.conf` is written with that key alone. So
   each takes from msa2 what cache.nixos.org signed and what is named by its own content — a
   source tree, an image — and builds the rest itself: a gate's verdict never rests on a build of
-  msa2's. Until 2026-11-14 the host trusted msa2's own signature too, for a pre-built system that
-  rarely arrived in time (`configuration.nix` has the measurement).
+  msa2's. `nix flake check` was the exception: it counted a check whose result msa2 held as passed
+  without running it — this repo's gate passed the runner pin on msa2's build from 2026-11-14 —
+  until each gate ran it with `--print-out-paths` (2026-11-22; `.gitlab-ci.yml`, manamesh
+  `docs/runbook-nixcache.md`). Until 2026-11-14 the host trusted msa2's own signature
+  too, for a pre-built system that rarely arrived in time (`configuration.nix` has the measurement).
 - **Never needed.** With msa2 down or the mesh away a Nix run tries the cache five times, 5 seconds
   each — about half a minute, measured on wallbee on 2026-11-14 — then passes it over and fetches
   from cache.nixos.org as it did before; a download that breaks midway ends in a build. Nothing
