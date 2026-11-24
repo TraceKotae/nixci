@@ -374,8 +374,11 @@
         # (manamesh ADR-0070 §5 as revised 2026-08-08) — docker executor, never shell.
         ./modules/forge-runners.nix
 
-        # LAN-primary networking with event-driven Wi-Fi failover (HouseWiFi).
+        # LAN-primary networking with event-driven Wi-Fi failover (HouseWiFi), whose profiles are
+        # estate-lib's: the access point's 5 GHz radio while it is there, its 2.4 GHz radio only while it
+        # is not, and back once it returns (manamesh [[forge-sidecar-mesh-drops]]).
         ./modules/lan-wifi-failover.nix
+        "${estate-lib}/wifi.nix"
 
         # This box in the estate's shutdown: the user forgebee's run powers it off as (manamesh
         # ADR-0026; estate-lib's estate-off.nix).

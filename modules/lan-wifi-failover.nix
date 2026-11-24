@@ -21,31 +21,6 @@ in
     unmanaged = [ "interface-name:wt0" "interface-name:docker0" "interface-name:veth*" ];
     wifi.powersave = false; # failover link — reliability over milliwatts
 
-    ensureProfiles = {
-      # HouseWiFi is the estate boxes' own Wi-Fi (VLAN 36, manamesh control/lan): one
-      # key per box, bound to its Wi-Fi MAC on the controller — this box's own key, via
-      # sops (repo dir is Nextcloud-synced — no plaintext in the tree).
-      environmentFiles = [ config.sops.secrets.wifi-psk-env.path ];
-      profiles.housewifi = {
-        connection = {
-          id = "housewifi";
-          type = "wifi";
-          autoconnect = true;
-          autoconnect-retries = 0; # 0 = retry forever (default gives up after 4)
-        };
-        wifi = {
-          ssid = "HouseWiFi";
-          mode = "infrastructure";
-        };
-        wifi-security = {
-          key-mgmt = "wpa-psk";
-          psk = "$WIFI_PSK";
-        };
-        ipv4.method = "auto";
-        ipv6.method = "auto";
-      };
-    };
-
     # The event side: NM invokes this on every device event as <iface> <action>.
     dispatcherScripts = [{
       type = "basic";
@@ -58,6 +33,21 @@ in
     }];
   };
 
+  # HouseWiFi is the estate boxes' own Wi-Fi (VLAN 36, manamesh control/lan): one key per box,
+  # bound to its Wi-Fi MAC on the controller — this box's own key, via sops (repo dir is
+  # Nextcloud-synced — no plaintext in the tree). Its profiles are estate-lib's wifi.nix, as forgebee's
+  # and wallbee's (manamesh [[forge-sidecar-mesh-drops]]): the access point's 5 GHz radio while it is
+  # there, its 2.4 GHz radio only while it is not — NetworkManager falls back by itself — and
+  # `wifi-5ghz` brings the box back every 15 minutes; with the radio off for the cable it sees no
+  # network and leaves it alone. A changed profile takes effect at the connection's next start:
+  # `nmcli connection up housewifi`.
+  manamesh.wifi = {
+    enable = true;
+    ssid = "HouseWiFi";
+    id = "housewifi";
+    interface = "wlo1";
+    environmentFile = config.sops.secrets.wifi-psk-env.path;
+  };
   sops.secrets.wifi-psk-env = { };
 
   # The boot side: reconcile the persisted radio state against actual LAN carrier.
