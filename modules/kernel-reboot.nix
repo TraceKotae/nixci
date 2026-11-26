@@ -62,7 +62,11 @@
 # drains one — keeps no debt clock, and refuses with a failed unit where the tick only says so. With
 # kernel, initrd and modules unchanged a one try guards nothing, so it reboots plainly into the staged
 # system, after clearing a default only an earlier try of its own left; with them changed it boots the
-# staged system once, exactly as above, and the press reads that it booted what it staged.
+# staged system once, exactly as above, and the press reads that it booted what it staged. While it
+# waits for a tick or drains a job, the press's lane says that this unit is at work and the newest line
+# it wrote (estate-lib's reboot-lane.nix), so part 3 waits for it — three hours at most — and reads a
+# refusal at once, in this script's own words (manamesh [[press-reads-reboot-unit]]): each wait and
+# each refusal says a line, the tick's wait included.
 let
   state = "/var/lib/nixci-kernel-reboot";
   tried = "${state}/tried"; # one line per kernel, initrd and modules this script has rebooted into
@@ -328,9 +332,13 @@ let
 
   # ---- the press's: boot what the press staged, now --------------------------------------------------
   pressScript = prelude { me = "press-reboot"; press = true; } + ''
-    # A tick may be staging: the press's reboot never lands inside one.
+    # A tick may be staging: the press's reboot never lands inside one. The wait says so once, so
+    # that the press's lane has its word for it (the header, THE PRESS'S REBOOT).
     waited=0
     while systemctl is-active --quiet nixci-self-update.service; do
+      if [ "$waited" = 0 ]; then
+        echo "$me: waiting out a self-update tick, ${toString tickMaxS} s at most"
+      fi
       if [ "$waited" -ge ${toString tickMaxS} ]; then
         echo "$me: refusing: a self-update tick has run for $waited s"
         exit 1
