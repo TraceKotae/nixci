@@ -96,6 +96,9 @@
   services.netbird.clients.mesh = {
     port = 51820;
     interface = "wt0";
+    # Warnings and errors only, like every NetBird client the estate runs; estate-lib's
+    # netbird-level.nix refuses any other level and says how to read more while debugging.
+    logLevel = "warn";
     autoStart = true;
     hardened = false;
     openFirewall = true; # inbound UDP for P2P hole-punching

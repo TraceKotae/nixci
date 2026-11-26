@@ -424,6 +424,10 @@
         # Strict reverse-path filtering, which NixOS 26.11 would make loose (estate-lib, manamesh
         # ADR-0068's amendment #13 — Daniel: "keep strict"); on 26.05 it changes nothing.
         "${estate-lib}/reverse-path.nix"
+        # Every NetBird client on the box logs warnings and errors only — the agent, at warn in
+        # configuration.nix — and estate-lib refuses one at any other level (manamesh
+        # [[reduce-log-noise]]: at INFO NetBird wrote most of the estate's journal text).
+        "${estate-lib}/netbird-level.nix"
         # This box's Nix asks the estate's cache first — msa2's store, over the mesh — and trusts
         # cache.nixos.org's key alone for it, which the module holds at the build (estate-lib,
         # manamesh ADR-0102 decision 2). configuration.nix hands it the cache's address, and
