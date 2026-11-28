@@ -428,6 +428,11 @@
         # configuration.nix — and estate-lib refuses one at any other level (manamesh
         # [[reduce-log-noise]]: at INFO NetBird wrote most of the estate's journal text).
         "${estate-lib}/netbird-level.nix"
+        # A unit that a timer starts every 15 minutes or more often runs without systemd's lines about
+        # each run that goes well: what the unit prints stays, at notice, and so does every line about
+        # a run that fails (estate-lib, manamesh [[reduce-log-noise]]). The module reads the timers; the
+        # self-update's calendar timer is not one it reads.
+        "${estate-lib}/quiet-timers.nix"
         # This box's Nix asks the estate's cache first — msa2's store, over the mesh — and trusts
         # cache.nixos.org's key alone for it, which the module holds at the build (estate-lib,
         # manamesh ADR-0102 decision 2). configuration.nix hands it the cache's address, and
