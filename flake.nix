@@ -152,6 +152,35 @@
     checks.x86_64-linux.gitlab-runner =
       self.nixosConfigurations.nixci.config.services.gitlab-runner.package;
 
+    # The runner's registration, read as NixOS's configure step reads it: the step learns which
+    # entries are registered from `gitlab-runner list`'s own log lines, so a level that silenced them
+    # would have it register both entries again at every start (modules/forge-runners.nix, THE FILE,
+    # NEVER THE FLAG). The pinned binary under the box's own global settings, with one stand-in entry;
+    # red unless the step's read names it — fired red on 2026-11-30 with the level on the command
+    # line, which silences those lines (manamesh [[nixci-job-log-noise]]).
+    checks.x86_64-linux.runner-registration-read =
+      let
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        runner = self.nixosConfigurations.nixci.config.services.gitlab-runner;
+      in
+      pkgs.runCommand "runner-registration-read"
+        { nativeBuildInputs = [ runner.package pkgs.jq pkgs.remarshal ]; } ''
+          export HOME=$PWD
+          printf '%s' ${pkgs.lib.escapeShellArg (builtins.toJSON runner.settings)} \
+            | remarshal --if json --of toml > config.toml
+          printf '[[runners]]\nname = "probe"\nurl = "https://forge.invalid"\ntoken = "glrt-probe"\nexecutor = "docker"\n' >> config.toml
+          # The configure step's own read (nixpkgs' gitlab-runner module), word for word.
+          read=$(CONFIG_FILE=$PWD/config.toml gitlab-runner --log-format json list 2>&1 | grep Token | jq -r '.msg +"," + .Token') || read=""
+          if [ "$read" != "probe,glrt-probe" ]; then
+            echo "runner-registration-read: under these settings the configure step reads '$read', not 'probe,glrt-probe':" >&2
+            cat config.toml >&2
+            exit 1
+          fi
+          echo "runner-registration-read: the configure step reads the entry under these settings:"
+          cat config.toml
+          touch "$out"
+        '';
+
     # The health publisher (modules/health-publisher.nix): the unit's own text, as its unit runs
     # it, into every verdict it owes `hosts_nixci` — a count it cannot read said, never pushed as
     # none; a unit restarted in a loop named; the disk check's words pushed as it printed them, and

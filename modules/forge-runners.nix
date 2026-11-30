@@ -306,6 +306,18 @@ in
     # line got its 4, then its 5 — and its 2, with the cold run's numbers, and its 4 again
     # with the lints' queue.
     settings.concurrent = 4;
+    # Warnings and errors only (manamesh [[reduce-log-noise]] #5). At info the runner wrote about 13
+    # lines for every job — picked up, its image, its trace appended, the job updated, succeeded:
+    # 10,100 lines and 5.0 MB a day (2026-11-30). What stays: `WARNING: Job failed` with its reason and
+    # the job's URL, a GitLab it cannot reach (`Checking for jobs... failed`, every 3 s while away), its
+    # own errors and its advice at each start. A job's story is its trace on its GitLab.
+    # THE FILE, NEVER THE FLAG. NixOS's configure step (the unit's ExecStartPre) learns which entries
+    # are registered from `gitlab-runner --log-format json list`'s own info lines. Measured with 19.6.1
+    # on this box (2026-11-30): this file's `log_level` leaves them, `--log-level warn` on the command
+    # line silences them — and the step would then register both entries again at every start. The
+    # gate's `runner-registration-read` (flake.nix) runs the pinned binary's `list` under these
+    # settings, so a runner that starts reading this level there cannot merge.
+    settings.log_level = "warn";
     services = {
       forge-gate = mkGate "forge-runner-env" 4;
       forgebee-gate = mkGate "forgebee-runner-env" 1;

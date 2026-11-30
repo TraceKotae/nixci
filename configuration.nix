@@ -129,6 +129,15 @@
   # ever need PUBLIC names (github, ghcr, docker.io), so pin the daemon to public
   # resolvers and bypass the host stub entirely.
   virtualisation.docker.daemon.settings.dns = [ "1.1.1.1" "9.9.9.9" ];
+  # Warnings and errors only (manamesh [[reduce-log-noise]] #5). At info the daemon, and the containerd
+  # it starts, which takes the daemon's level (moby's `supervisorOpts`), wrote six lines each time a
+  # job's container started — its shim connected, disconnected and cleaned up twice, its task deleted,
+  # its endpoint joined: 22,800 lines and 4.7 MB a day, a third of this box's journal (2026-11-30). A call
+  # it refuses or fails still logs, one a job among them: the runner's exec into the build container
+  # just after it stopped. A container's life live: `docker events`; what each cost: PID 1's
+  # `Consumed` line (manamesh tools/README.md, «Elsewhere»). msa2's daemon stays at info: its health
+  # publisher reads docker's "using the force", an info line.
+  virtualisation.docker.daemon.settings.log-level = "warn";
 
   # --- Housekeeping ---------------------------------------------------------
   zramSwap.enable = true; # no disk swap; nix eval peaks ride zram (16 GB RAM)
