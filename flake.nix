@@ -467,6 +467,12 @@
         # manamesh ADR-0102 decision 2). configuration.nix hands it the cache's address, and
         # modules/forge-runners.nix hands the same address to the gate image.
         "${estate-lib}/nix-cache.nix"
+        # The box looks names up through a resolver of its own — unbound behind resolved, NetBird's
+        # names alone keeping a public fallback (manamesh ADR-0105) — and writes what the row
+        # mesh_relays reads of it: its lookup and its agent's relay (estate-lib; configuration.nix
+        # hands both their addresses, the mesh's zone and where the facts go).
+        "${estate-lib}/own-resolver.nix"
+        "${estate-lib}/mesh-relay-facts.nix"
         # Stamp the running config's git revision so self-update's cheap check can compare
         # `git rev-parse HEAD` against `nixos-version --json .configurationRevision`.
         ({ self, ... }: {

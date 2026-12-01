@@ -122,12 +122,16 @@
   # and no docker access at all. The socket remains root-equivalent — it is simply no
   # longer reachable from a job.
   virtualisation.docker.enable = true;
-  # Containers can't use the host's resolv.conf here: netbird rewrites it to the
-  # client's stub resolver on the box's OWN mesh IP (wt0-bound), which is unreachable
-  # from the docker bridge — renovate's maiden run died on "Could not resolve host"
-  # (surfaced as an init "Authentication failure", 2026-07-28). CI containers only
-  # ever need PUBLIC names (github, ghcr, docker.io), so pin the daemon to public
-  # resolvers and bypass the host stub entirely.
+  # The gate jobs keep a public pair of their own. They run on docker's default bridge, which has no
+  # resolver of docker's: docker drops the host's loopback resolver from what it copies there and
+  # falls back to Google's pair (moby's resolvconf.go, `TransformForLegacyNw`), so without this pin
+  # the jobs would ask Google, not this box's own resolver below. On networks of their own they
+  # would ask it through the host, as msa2's pods ask msa2's — manamesh
+  # [[nixci-gate-jobs-own-resolver]] (Daniel, 2026-12-01: "2. as recommended."). CI containers only
+  # ever need PUBLIC names (github, ghcr, docker.io); the two mesh names they reach are pinned in
+  # modules/forge-runners.nix. Until 2026-12-01 the pin was also the only road: NetBird's agent
+  # wrote its stub on this box's own mesh address into resolv.conf, which no docker bridge reaches —
+  # renovate's maiden run died on "Could not resolve host" (2026-07-28).
   virtualisation.docker.daemon.settings.dns = [ "1.1.1.1" "9.9.9.9" ];
   # Warnings and errors only (manamesh [[reduce-log-noise]] #5). At info the daemon, and the containerd
   # it starts, which takes the daemon's level (moby's `supervisorOpts`), wrote six lines each time a
@@ -138,6 +142,33 @@
   # `Consumed` line (manamesh tools/README.md, «Elsewhere»). msa2's daemon stays at info: its health
   # publisher reads docker's "using the force", an info line.
   virtualisation.docker.daemon.settings.log-level = "warn";
+
+  # --- A resolver of its own (manamesh ADR-0105) -----------------------------
+  # The box looks names up through unbound on its own loopback, which asks the root servers itself
+  # from the house's address, behind resolved, which the box asks (estate-lib's own-resolver.nix).
+  # So Route 53 sees the house and hands the agent its relay in Frankfurt, and no outside company
+  # sees this box's lookups. NetBird's agent programs resolved with the mesh's names on wt0, where
+  # until 2026-12-01 it was the box's whole resolver; NetBird's own names alone fall back to Google
+  # and Quad9's filtered resolver, which pass the house's /24 on, so the box stays on the mesh when
+  # unbound does not answer. NetworkManager hands resolved nothing (the module sets it so): the
+  # Wi-Fi's lease names Cloudflare and Quad9. estate-lib holds no address, so this repo hands it in.
+  # The landing was staged and taken at a reboot: the agent picks how it programs DNS at its start
+  # (manamesh ADR-0105's amendment of 2026-12-01). No deploy health check runs here, so the row
+  # mesh_relays shows a silent lookup, from the facts below.
+  manamesh.ownResolver = {
+    enable = true;
+    loopback = "127.0.0.1";
+    loopbackBlock = "127.0.0.0/8";
+    netbirdFallback = [ "8.8.8.8" "9.9.9.11" ];
+  };
+  # What the row reads of this box every five minutes — its lookup and its agent's relay (it runs no
+  # pod's sidecar) — written beside the firewall's table, which modules/lan-facts.nix serves on
+  # wt0:8733 to msa2 alone (`srv_acc_nixci_facts_tcp`).
+  manamesh.meshRelayFacts = {
+    enable = true;
+    output = "/run/lan-facts/mesh-relays.json";
+    meshZones = [ "manamesh.org" ];
+  };
 
   # --- Housekeeping ---------------------------------------------------------
   zramSwap.enable = true; # no disk swap; nix eval peaks ride zram (16 GB RAM)
