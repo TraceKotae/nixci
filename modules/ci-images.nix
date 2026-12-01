@@ -1,9 +1,9 @@
 # modules/ci-images.nix — the loader: how a nix-built job image reaches this box's runner
 # with no registry. A port of manamesh hosts/msa2/ci-images.nix (its header is the full
 # record; [[ci-tool-images-nix]], ADR-0075's 2026-09-02 amendment), kept under the SAME
-# option and unit names on purpose: the estate GC's keep-set walk (modules/estate-gc/
-# estate_gc.py, a verbatim copy of manamesh's) reads `manamesh-ci-images.service` by name
-# for the `<NAME>_IMAGE=name:tag` lines this unit renders — one contract, two boxes.
+# option and unit names on purpose: the estate GC's keep-set walk (estate-lib's
+# estate-gc.nix) reads the `<NAME>_IMAGE=name:tag` lines this unit renders, because this
+# module names the unit to it below — as msa2's does: one contract, two boxes.
 #
 # The runner's docker executor creates every job container on THIS host's daemon, so the
 # rendezvous is one oneshot unit: at every converge it streams each declared image into the
@@ -64,6 +64,10 @@ in
       assertion = builtins.match "[0-9a-z]{32}" drv.imageTag == null;
       message = "manamesh.ciImages: ${drv.imageName} has a content-derived tag (${drv.imageTag}) — a job image declares a fixed `tag` (estate-lib's gate-image.nix), or the runner names an image that vanishes at the next rebuild";
     }) cfg;
+
+    # The estate GC reads a unit's <NAME>_IMAGE= lines only when the box names the unit (estate-lib's
+    # estate-gc.nix): without this line the loaded image would sit on the 90-day belt alone.
+    manamesh.estateGc.imageUnits = [ "manamesh-ci-images.service" ];
 
     systemd.services.manamesh-ci-images = {
       description = "manamesh CI job images: docker load from the store (ADR-0075)";
