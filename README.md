@@ -67,6 +67,11 @@ so**: the fetch is estate-lib's `press-note-fetch` — 5 tries 30 s apart, and w
 tick that ends clean only while gitlab.manamesh.org does not answer and the press's note on this
 repo's `press-note/away` branch, fetched on an earlier tick, holds. Any other failure fails the unit
 and reds `hosts_nixci`, as before (manamesh [[forgepi-self-update-round-retry]]).
+**A GitLab that starts with the box is waited for**: in the box's first 15 minutes after its boot, a
+gitlab.manamesh.org that does not answer is tried every 30 s until it answers or those minutes are
+up, and only then judged as above — after a power cut or the off button, nixci's tick no longer gives
+up before msa2's GitLab has started (estate-lib's `press-note.nix`, «THE BOX'S OWN START»; manamesh
+[[self-update-gives-up-at-estate-start]]).
 **A landing that fails is tried again, and says so.** A landing the box cannot build or set up fails the
 tick, `hosts_nixci` turns red on the failed unit, and the next tick tries the same commit again: nothing
 is quarantined and nothing is rolled back. The unit's stop step leaves a receipt in

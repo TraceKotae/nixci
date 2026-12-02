@@ -23,11 +23,11 @@
     "estate-lib": {
       "flake": false,
       "locked": {
-        "lastModified": 1796142760,
-        "narHash": "sha256-UJ/zd7eJOOICf2TJj8/xAWi7HYhFOiKquh7ajxNAu7o=",
+        "lastModified": 1796233171,
+        "narHash": "sha256-m9/lT8abjBWllXWamMuo6ydwLbjLS5P24rgRRlFM7M4=",
         "ref": "main",
-        "rev": "b8cdc6a2139a68b0cf7c30751b571fd83501aed4",
-        "revCount": 41,
+        "rev": "57774b556ad015be132a33a7894e25cf7516152b",
+        "revCount": 42,
         "type": "git",
         "url": "https://gitlab.manamesh.org/architecture/estate-lib"
       },
