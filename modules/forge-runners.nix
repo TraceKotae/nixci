@@ -107,6 +107,13 @@
 # the fence keys on as on docker0, and a job's bridge is `br-<id>`, which manamesh's LAN read-back
 # counts as a container's side. A runner killed mid-job — by a switch that restarts it — leaves
 # that job's network behind and nothing collects it; the pool holds 4096 of them.
+# THE SECOND HALF, the same day: docker's own servers went (configuration.nix), so a job asks
+# this box's resolved through the host — unbound for public names, NetBird's agent on wt0 for the
+# mesh's — and the two mesh names a job reaches it looks up the same way: their pins in
+# `dockerExtraHosts` went with docker's (Daniel: "1. a"). A job can now resolve the mesh's names
+# this box holds; that grants no reach, since a job leaves the box as this host and reached the
+# same peers by address before (manamesh ADR-0068). estate-lib's own-resolver.nix refuses docker's
+# own servers on a box that runs it, so a pin put back cannot merge.
 let
   # The default job image: this box's own build, loaded under a FIXED tag (header addendum;
   # estate-lib's gate-image.nix is the recipe, modules/ci-images.nix the loader). One value, read
@@ -171,14 +178,11 @@ let
       "docker.io/kestra/kestra*"
       "ghcr.io/goauthentik/server*" # one spelling: a ghcr reference always names its registry
     ];
-    # Job containers ride dockerd's pinned PUBLIC resolvers (configuration.nix), so the
-    # two mesh names are pinned here — sidecar peer IPs from `getent hosts` on this box,
-    # 2026-08-08. A pod re-enrollment changes them: clones start failing loudly; update
-    # the pins (same class as obsidianai's extra_hosts in manamesh).
-    dockerExtraHosts = [
-      "forge.manamesh.org:100.94.117.57"
-      "gitlab.manamesh.org:100.94.197.53"
-    ];
+    # No host pins since 2026-12-04 (header addendum): a job looks forge.manamesh.org and
+    # gitlab.manamesh.org up as this box does, through its resolver, which NetBird's agent
+    # programs with the mesh's names. Until then the jobs asked public resolvers, which hold
+    # none of them, and the two names were pinned here as `getent hosts` read them on
+    # 2026-08-08 (Daniel, 2026-12-04: "1. a").
     dockerDisableCache = true; # hermetic jobs — no cache volumes shared between runs
     # The one deliberate exception to "no state between runs" on this box, for both lanes since
     # 2026-11-14 (header addenda): dockerDisableCache above still kills the runner's IMPLICIT cache

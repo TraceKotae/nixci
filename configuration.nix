@@ -122,17 +122,15 @@
   # and no docker access at all. The socket remains root-equivalent — it is simply no
   # longer reachable from a job.
   virtualisation.docker.enable = true;
-  # The gate jobs keep a public pair of their own. They run on docker's default bridge, which has no
-  # resolver of docker's: docker drops the host's loopback resolver from what it copies there and
-  # falls back to Google's pair (moby's resolvconf.go, `TransformForLegacyNw`), so without this pin
-  # the jobs would ask Google, not this box's own resolver below. On networks of their own they
-  # would ask it through the host, as msa2's pods ask msa2's — manamesh
-  # [[nixci-gate-jobs-own-resolver]] (Daniel, 2026-12-01: "2. as recommended."). CI containers only
-  # ever need PUBLIC names (github, ghcr, docker.io); the two mesh names they reach are pinned in
-  # modules/forge-runners.nix. Until 2026-12-01 the pin was also the only road: NetBird's agent
+  # No DNS servers of docker's own (manamesh [[nixci-gate-jobs-own-resolver]], ADR-0105): every gate job
+  # runs on a docker network of its own (modules/forge-runners.nix), where docker asks the servers in
+  # this box's resolv.conf from the host's side — resolved, so the resolver below, with the mesh's
+  # names on wt0. Set here, they would stand in for that resolver in every job, asked from inside it,
+  # which estate-lib's own-resolver.nix refuses. Until 2026-12-04 the jobs rode docker's default
+  # bridge, where docker drops a loopback server and falls back to Google's pair, and kept this
+  # pin to Cloudflare and Quad9 — and until 2026-12-01 the pin was the only road: NetBird's agent
   # wrote its stub on this box's own mesh address into resolv.conf, which no docker bridge reaches —
   # renovate's maiden run died on "Could not resolve host" (2026-07-28).
-  virtualisation.docker.daemon.settings.dns = [ "1.1.1.1" "9.9.9.9" ];
   # Warnings and errors only (manamesh [[reduce-log-noise]] #5). At info the daemon, and the containerd
   # it starts, which takes the daemon's level (moby's `supervisorOpts`), wrote six lines each time a
   # job's container started — its shim connected, disconnected and cleaned up twice, its task deleted,
@@ -180,8 +178,7 @@
   # cache.nixos.org (its priority 30 beats cache.nixos.org's 40). The settings are estate-lib's
   # nix-cache.nix, which this line hands the cache's address — by value, like every estate host's
   # (re-pin if msa2 ever re-enrols), and the one spelling of it in this repo: the gate image reads
-  # it from here (modules/forge-runners.nix), since a job container rides public resolvers and
-  # never resolved the cache's name.
+  # it from here (modules/forge-runners.nix).
   # NO KEY comes with it since that day (Daniel: "1. agree."). From 2026-07-31 this box trusted
   # msa2's own signature, so that a system msa2 had pre-built arrived whole; in practice the box
   # ticks before msa2 has built the commit and built its own anyway — its landing of 2026-11-14
