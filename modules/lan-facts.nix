@@ -12,7 +12,7 @@
 # directory read-only on wt0:8733, and msa2 fetches it. No secrets, no bearer: firewall
 # rules, with the mesh ACL (host_msa2 -> host_nixci:8733, manamesh netbird/policies.tf
 # srv_acc_nixci_facts_tcp) plus the wt0-only firewall as the entire auth story — a gate
-# job's packet arrives on docker0, never wt0, so no job reaches it.
+# job's packet arrives on its job's docker bridge, never wt0, so no job reaches it.
 #
 # ⭐ NOT folded into health-publisher, whose timer already runs: that unit's failures PAGE,
 # and a hiccup writing a facts file must not ring a phone (the pihealth reasoning).

@@ -46,8 +46,8 @@
   # defaults — sshd and ping on every interface, beside the agent's udp/51820 below —
   # chosen by nobody. Mesh traffic never meets these rules: NetBird puts `-i wt0 -j
   # ACCEPT` at the head of INPUT at runtime, so the wt0 line is a fallback, not a second
-  # boundary. A gate job's packet to this host arrives on docker0, never wt0, so the same
-  # list is all a job can reach here: the mesh's port and replies (the posture ADR-0068
+  # boundary. A gate job's packet to this host arrives on its job's docker bridge, never wt0, so
+  # the same list is all a job can reach here: the mesh's port and replies (the posture ADR-0068
   # #3 gave msa2; manamesh [[nixci-container-host-door-deny]]).
   networking.firewall.allowPing = false;
   networking.firewall.interfaces.wt0.allowedTCPPorts = config.services.openssh.ports;

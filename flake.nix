@@ -181,6 +181,69 @@
           touch "$out"
         '';
 
+    # Every job on a docker network of its own (modules/forge-runners.nix, the addendum of 2026-12-04):
+    # the flag reaches the runner only through `register`, which NixOS's configure step runs with each
+    # entry's registrationFlags, and a spelling it does not take writes a wrong key without a word —
+    # `FF_NETWORK_PER_BUILD=true` writes a key of that name (19.6.1, measured 2026-12-04), and the jobs
+    # would ride docker's default bridge again, where docker hands them Google's pair. So each entry's
+    # own flags go to the pinned binary's register against a stand-in GitLab, and the check is red
+    # unless the config it writes turns the flag on in `[runners.feature_flags]`, where no job's
+    # variables can turn it off (manamesh [[nixci-gate-jobs-own-resolver]]).
+    checks.x86_64-linux.runner-network-per-build =
+      let
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        inherit (pkgs) lib;
+        runner = self.nixosConfigurations.nixci.config.services.gitlab-runner;
+        # What GitLab answers a runner that registers with an authentication token: the token is good.
+        stub = pkgs.writeText "verify-stub.py" ''
+          import json, sys
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          class H(BaseHTTPRequestHandler):
+              def log_message(self, *args):
+                  pass
+              def do_POST(self):
+                  self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                  body = json.dumps({"id": 1, "token": "glrt-probe", "token_expires_at": "0001-01-01T00:00:00Z"}).encode()
+                  self.send_response(200)
+                  self.send_header("Content-Type", "application/json")
+                  self.send_header("Content-Length", str(len(body)))
+                  self.end_headers()
+                  self.wfile.write(body)
+          HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+        '';
+      in
+      pkgs.runCommand "runner-network-per-build"
+        { nativeBuildInputs = [ runner.package pkgs.python3 pkgs.remarshal pkgs.jq ]; } ''
+          export HOME=$PWD
+          port=18765
+          python3 ${stub} "$port" &
+          stub=$!
+          trap 'kill "$stub"' EXIT
+          for _ in $(seq 100); do
+            if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then break; fi
+            sleep 0.1
+          done
+          ${lib.concatStrings (lib.mapAttrsToList (name: entry: ''
+            : > config.toml
+            if ! CONFIG_FILE=$PWD/config.toml gitlab-runner register --non-interactive --name ${name} \
+                --url "http://127.0.0.1:$port" --token glrt-probe --executor ${entry.executor} \
+                --docker-image ${entry.dockerImage} ${lib.concatStringsSep " " entry.registrationFlags} \
+                > register.log 2>&1; then
+              echo "runner-network-per-build: ${name}'s register failed:" >&2
+              cat register.log >&2
+              exit 1
+            fi
+            on=$(remarshal --if toml --of json --stringify config.toml | jq -r '.runners[0].feature_flags.FF_NETWORK_PER_BUILD // "unset"')
+            if [ "$on" != true ]; then
+              echo "runner-network-per-build: ${name}'s flags leave FF_NETWORK_PER_BUILD $on in [runners.feature_flags]:" >&2
+              cat config.toml >&2
+              exit 1
+            fi
+            echo "runner-network-per-build: ${name} registers FF_NETWORK_PER_BUILD = true in [runners.feature_flags]"
+          '') runner.services)}
+          touch "$out"
+        '';
+
     # The health publisher (modules/health-publisher.nix): the unit's own text, as its unit runs
     # it, into every verdict it owes `hosts_nixci` — a count it cannot read said, never pushed as
     # none; a unit restarted in a loop named; the disk check's words pushed as it printed them, and

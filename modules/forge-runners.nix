@@ -90,6 +90,23 @@
 # runner manager, the path every change to an entry takes (this box's journal, 2026-11-14 and -15).
 # The secret's key in secrets/forge-runners.yaml stays `forgepi-runner-env` until the token's next
 # rotation: renaming it there is a sops edit for a word.
+#
+# ADDENDUM 2026-12-04 (manamesh [[nixci-gate-jobs-own-resolver]], session 15 of
+# [[boxes-stay-on-mesh]], ADR-0105) — EVERY JOB ON A DOCKER NETWORK OF ITS OWN. Until this day every
+# job rode docker's default bridge, where docker cannot reach this box's resolver: it drops a
+# loopback server there and falls back to Google's pair (moby's resolvconf.go,
+# `TransformForLegacyNw`), so the jobs kept docker's pin to Cloudflare and Quad9 (configuration.nix).
+# Both entries now set FF_NETWORK_PER_BUILD in `[runners.feature_flags]` (mkGate's
+# registrationFlags): the runner makes a bridge network for each job, puts the job's containers on
+# it, its services reached by their aliases through docker's resolver there, and removes it at the
+# job's end — GitLab's recommended mode, since docker deprecated the container links the default
+# leaned on (GitLab Runner's docker-executor docs). In that section no job's variables can turn the
+# flag off (its feature-flag docs: the section comes first, a CI variable after it). On such a
+# network docker asks the servers in this box's resolv.conf from the host's side — resolved, so
+# unbound — unless docker's own servers are set. Each network takes a /24 of `containerPool`, which
+# the fence keys on as on docker0, and a job's bridge is `br-<id>`, which manamesh's LAN read-back
+# counts as a container's side. A runner killed mid-job — by a switch that restarts it — leaves
+# that job's network behind and nothing collects it; the pool holds 4096 of them.
 let
   # The default job image: this box's own build, loaded under a FIXED tag (header addendum;
   # estate-lib's gate-image.nix is the recipe, modules/ci-images.nix the loader). One value, read
@@ -115,8 +132,9 @@ let
   # forgepi pin it). MANAMESH-LAN matches a container by its source address, so a network
   # docker allocates outside this range would pass the fence: docker's built-in pools run
   # 172.17–172.31 and then continue into 192.168.0.0/16 — the management LAN first, then
-  # the IoT network — once fifteen networks exist (leaked per-job networks, or a job that
-  # sets FF_NETWORK_PER_BUILD). Read by the pin, the assertion and the fence script below.
+  # the IoT network — once fifteen networks exist, and every job makes one since 2026-12-04
+  # (header addendum), up to four at a time and any a killed runner left behind. Read by the
+  # pin, the assertion and the fence script below.
   containerPool = "172.16.0.0/12";
 
   mkGate = envSecret: limit: {
@@ -226,7 +244,11 @@ let
     # pressure kill would take jobs zram can carry. Witnesses: a job's own memory.peak line,
     # the per-container lines (manamesh tools/README.md, «Elsewhere»), `oom-kill` in this
     # box's journal.
-    registrationFlags = [ "--docker-memory 12g" ];
+    # The job's network of its own (header addendum of 2026-12-04). The flag reaches
+    # `[runners.feature_flags]` only through `register`, and only spelled `NAME:true`:
+    # `FF_NETWORK_PER_BUILD=true` registers without a word and writes a key of that name (19.6.1,
+    # measured 2026-12-04). flake.nix's runner-network-per-build reads what each entry writes.
+    registrationFlags = [ "--docker-memory 12g" "--feature-flags FF_NETWORK_PER_BUILD:true" ];
   };
 in
 {
