@@ -45,6 +45,18 @@
 # flag. No witness of its own (Daniel, 2026-11-22): this gate keeps no check's result, so a later
 # nix that stopped building every check under the flag would pass silently here; manamesh's gate,
 # whose last step refuses an output its store lacks, runs the same nix from the same pin.
+#
+# THE CHECK'S NIX GIVES A CONNECTION 60 s (since 2026-12-05, manamesh [[gates-lose-cache-on-timeout]]).
+# From nix 2.36 — `nixVersions.latest` on nixos-26.11 — a download that times out is never tried
+# again, and the cache it asked is switched off for 60 s at the first: what the check asks for in
+# that minute it builds from source. curl counts the connect timeout while a download still waits
+# for one of nix's own connections, so in a busy moment the estate's 5 s (estate-lib's
+# nix-cache-settings.nix, in the image's nix.conf) can cost the check both caches — a 26.11 gate on
+# nixci lost both on 2026-12-04. The check's nix passes `--option connect-timeout 60`, Daniel's call
+# on the measurement: with nixci's line busy, 20 s still lost a cache in five dry runs of nine, and
+# 60 s in none. The image's own nix, which tries a timeout again, keeps 5 s. The price is an absent
+# msa2: each minute one ask waits out the 60 s. A wait past 60 s still costs a cache, and only this
+# job's log says so: `disabling binary cache '…' for 60 seconds`.
 
 flake-check:
   tags: [nixci-gate]
@@ -59,7 +71,7 @@ flake-check:
   script:
     - nix_latest=$(nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#nixVersions.latest^out')
     - '"$nix_latest/bin/nix" --version'
-    - nix shell --inputs-from . nixpkgs#gitMinimal -c "$nix_latest/bin/nix" flake check --print-build-logs --print-out-paths
+    - nix shell --inputs-from . nixpkgs#gitMinimal -c "$nix_latest/bin/nix" --option connect-timeout 60 flake check --print-build-logs --print-out-paths
     # The line that actually gates (see header): explicit eval of the host config.
     - nix shell --inputs-from . nixpkgs#gitMinimal -c nix eval .#nixosConfigurations.nixci.config.system.build.toplevel.drvPath
   timeout: 30m
