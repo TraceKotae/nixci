@@ -24,8 +24,8 @@
 # runs the binary and refuses any version but the pinned one; this repo's gate builds it
 # (flake.nix `checks`), so a pin that does not run cannot merge.
 let
-  version = "19.6.1";
-  hash = "sha256-mix2/yh85VRm/bwlkP6nAKyCJRVVbC/G+9qHSe7+L8A=";
+  version = "19.6.2";
+  hash = "sha256-IojUlgfjWTyiSUwueQ0T1b3+Utqfe+JSYmnoAdVpHkw=";
 in
 stdenvNoCC.mkDerivation {
   pname = "gitlab-runner";
