@@ -2,9 +2,11 @@
   description = "NixOS configuration for nixci — the manamesh estate's dedicated CI host (Beelink Mini S, Intel N100)";
 
   inputs = {
-    # NixOS 26.05 "Yarara" (current stable as of 2026-06). Keep system.stateVersion in
-    # configuration.nix in sync when bumping the release.
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    # NixOS 26.11 "Zokor", since 2026-12-06 (manamesh [[release-2611-nixci]]). The press moves this
+    # input within its branch and never onto another, so a new release is a change by hand (manamesh
+    # update-guide.md, the release line). system.stateVersion in configuration.nix stays as it is: it
+    # names the release the box was installed with, not the one it runs (nixos/modules/misc/version.nix).
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     # No unstable input since 2026-10-27: it carried exactly one package, gitlab-runner
     # (manamesh ADR-0071 §5), which is GitLab's own release binary now
@@ -97,9 +99,9 @@
                     echo "UNEXPECTED reboot"; exit 1
                   fi
                   grep -qF '${wanted}' "$STUB_DIR/state/tried" || { echo "reboot before the marker"; exit 9; }
-                  [ "$(cat "$STUB_DIR/default")" = "''${STUB_WANT_DEFAULT:-nixos-generation-88.conf}" ] \
+                  [ "$(cat "$STUB_DIR/default")" = "''${STUB_WANT_DEFAULT:-${entryName 88}}" ] \
                     || { echo "reboot with the default on $(cat "$STUB_DIR/default")"; exit 9; }
-                  [ "$(cat "$STUB_DIR/oneshot")" = nixos-generation-90.conf ] \
+                  [ "$(cat "$STUB_DIR/oneshot")" = "''${STUB_WANT_ONESHOT:-${entryName 90}}" ] \
                     || { echo "reboot with the one shot on $(cat "$STUB_DIR/oneshot")"; exit 9; }
                   if [ "''${STUB_RUNNER:-active}" = active ] && [ "''${STUB_NEVER_DRAINS:-}" != 1 ] && [ ! -e "$STUB_DIR/drained" ]; then
                     echo "reboot before the drain"; exit 9
@@ -112,7 +114,9 @@
             sleep = "exit 0";
           };
           # Booted on 6.18.59, 6.18.60 installed as generation 90. Generations 9, 87 and 88 boot the
-          # running kernel: the fallback is the newest of them by number, not by text.
+          # running kernel: the fallback is the newest of them by number, not by text. Each entry is
+          # named as 26.11 names one, by a hash, and holds its generation's line among others, as
+          # 26.11's do: a name made from the generation finds none of them.
           setup = ''
             mkdir state entries profiles
             for v in aaa:6.18.59 bbb:6.18.60; do
@@ -125,8 +129,12 @@
               ln -s "$PWD/store/$h-initrd-$n/initrd" "$sys/initrd"
               ln -s "$PWD/store/$h-modules-$n" "$sys/kernel-modules"
             done
-            for g in 9 87 88; do ln -s ../old "profiles/system-$g-link"; touch "entries/nixos-generation-$g.conf"; done
-            ln -s ../new profiles/system-90-link; touch entries/nixos-generation-90.conf
+            for g in 9 87 88; do ln -s ../old "profiles/system-$g-link"; done
+            ln -s ../new profiles/system-90-link
+            printf 'title NixOS\nversion Generation 9 NixOS Zokor 26.11 (Linux 6.18.59)\nsort-key nixos\n' > entries/${entryName 9}
+            printf 'title NixOS\nversion Generation 87 NixOS Zokor 26.11 (Linux 6.18.59)\nsort-key nixos\n' > entries/${entryName 87}
+            printf 'title NixOS\nversion Generation 88 NixOS Zokor 26.11 (Linux 6.18.59)\nsort-key nixos\n' > entries/${entryName 88}
+            printf 'title NixOS\nversion Generation 90 NixOS Zokor 26.11 (Linux 6.18.60)\nsort-key nixos\n' > entries/${entryName 90}
             ln -s system-90-link profiles/system
             ln -s old booted
           '';
@@ -137,7 +145,12 @@
       # On the kernel that is installed.
       level = "rm booted; ln -s new booted; ";
       # A one try that came back on the new kernel: its default still set, the debt still open.
-      tryLanded = level + "touch state/since; printf 'nixos-generation-88.conf\\n' > state/held; printf nixos-generation-88.conf > default; ";
+      tryLanded = level + "touch state/since; printf '%s\\n' ${entryName 88} > state/held; printf %s ${entryName 88} > default; ";
+      # Generation g's entry as 26.11 names one, nixos-<sha256>.conf — a made-up hash, which the units
+      # never read for its meaning.
+      entryName = g: "nixos-${builtins.hashString "sha256" "nixci entry ${toString g}"}.conf";
+      # The same four entries under 26.05's names, which hold the same lines.
+      entries2605 = nixpkgs.lib.concatMapStrings (g: "mv entries/${entryName g} entries/nixos-generation-${toString g}.conf; ") [ 9 87 88 90 ];
       hoursAgo = n: "printf '%s\\n' \"$(( $(date +%s) - ${toString n} * 3600 ))\" > state/since; ";
       wanted = "bbb-linux-6.18.60/bzImage";
       red = why: "${at}success=false&error=${why}";
@@ -327,11 +340,11 @@
         { name = "running what is installed: nothing to say"; setup = level; push = "";
           out = "running what is installed (linux-6.18.60)"; }
         { name = "a one try landed and the runner runs: the default cleared, the debt resolved";
-          setup = tryLanded; push = green; callHas = "Bearer s3cret"; out = "nixos-generation-88.conf cleared"; }
+          setup = tryLanded; push = green; callHas = "Bearer s3cret"; out = "${entryName 88} cleared"; }
         { name = "a one try landed but the runner does not run: not proven, the default stays, no push";
           setup = tryLanded; env.STUB_RUNNER = "failed"; push = ""; out = "gitlab-runner is failed"; }
         { name = "the default is one this script did not set: left alone, the debt still resolves";
-          setup = tryLanded + "printf nixos-generation-70.conf > default"; push = green; out = "did not set"; }
+          setup = tryLanded + "printf %s ${entryName 70} > default"; push = green; out = "did not set"; }
         { name = "the default cannot be read on a landed try: said";
           setup = tryLanded; env.STUB_BOOTCTL_STATUS = "fail"; push = red "kernel-default-unread"; }
         { name = "the default cannot be cleared: said";
@@ -341,10 +354,20 @@
 
         # A debt, and the reboot.
         { name = "a new kernel, the box idle: one try, drained, rebooted, the row green";
-          env.STUB_REBOOT = "go"; push = green; out = "REBOOTED"; }
+          env.STUB_REBOOT = "go"; push = green; out = "generation 90, ${entryName 90}"; }
+        { name = "26.05's entries, named by generation: found by what they hold as well";
+          setup = entries2605;
+          env = { STUB_REBOOT = "go"; STUB_WANT_DEFAULT = "nixos-generation-88.conf"; STUB_WANT_ONESHOT = "nixos-generation-90.conf"; };
+          push = green; out = "REBOOTED"; }
         { name = "the fallback's entry is gone: the next generation that boots the running kernel";
-          setup = "rm entries/nixos-generation-88.conf";
-          env = { STUB_REBOOT = "go"; STUB_WANT_DEFAULT = "nixos-generation-87.conf"; }; push = green; out = "REBOOTED"; }
+          setup = "rm entries/${entryName 88}";
+          env = { STUB_REBOOT = "go"; STUB_WANT_DEFAULT = entryName 87; }; push = green; out = "REBOOTED"; }
+        { name = "generation 9's line is not generation 90's: the fallback is 9's own entry";
+          setup = "rm entries/${entryName 87} entries/${entryName 88}";
+          env = { STUB_REBOOT = "go"; STUB_WANT_DEFAULT = entryName 9; }; push = green; out = "REBOOTED"; }
+        { name = "two entries hold the fallback's generation: the next generation that boots the running kernel";
+          setup = "cp entries/${entryName 88} entries/nixos-copy.conf";
+          env = { STUB_REBOOT = "go"; STUB_WANT_DEFAULT = entryName 87; }; push = green; out = "REBOOTED"; }
         { name = "an older tried kernel does not hold a new one back";
           setup = "printf 'x y z\\n' > state/tried"; env.STUB_REBOOT = "go"; push = green; out = "REBOOTED"; }
         { name = "the runner is not running: no drain to wait for";
@@ -371,10 +394,14 @@
         { name = "the debt's clock unreadable: restarted and said";
           setup = "printf garbage > state/since"; env.STUB_DOCKER_PS = "abc123"; push = green; out = "its clock restarts"; }
         { name = "a boot fact unreadable: said, no reboot"; setup = "rm old/kernel"; push = red "kernel-facts-unread"; }
-        { name = "the new system's entry is gone (26.11's rename): refused, never rebooted without a net";
-          setup = "rm entries/nixos-generation-90.conf"; push = red "linux-6.18.60-no-boot-entry"; }
+        { name = "no entry holds the new system's generation: refused, never rebooted without a net";
+          setup = "rm entries/${entryName 90}"; push = red "linux-6.18.60-no-boot-entry"; out = "no entry on the ESP holds"; }
+        { name = "two entries hold the new system's generation: refused, never a guess";
+          setup = "cp entries/${entryName 90} entries/nixos-copy.conf"; push = red "linux-6.18.60-boot-entry-twice"; }
+        { name = "the entries unreadable: refused, never read as none";
+          setup = "rm -r entries"; push = red "linux-6.18.60-boot-entries-unread"; }
         { name = "no entry boots the running kernel: refused, never rebooted without a net";
-          setup = "rm entries/nixos-generation-9.conf entries/nixos-generation-87.conf entries/nixos-generation-88.conf";
+          setup = "rm entries/${entryName 9} entries/${entryName 87} entries/${entryName 88}";
           push = red "linux-6.18.60-no-fallback-entry"; }
         { name = "the default cannot be set: no reboot, no marker";
           env.STUB_SET_DEFAULT = "fail"; push = red "linux-6.18.60-one-try-unset"; }
@@ -401,10 +428,18 @@
         { name = "a new kernel tried already: refused, the unit failed, no reboot";
           setup = "printf '%s\\n' \"$(readlink -e new/kernel) $(readlink -e new/initrd) $(readlink -e new/kernel-modules)\" > state/tried";
           push = ""; rc = 1; out = "not retrying"; }
-        { name = "the staged system's entry is gone: refused, the unit failed, no reboot";
-          setup = "rm entries/nixos-generation-90.conf"; push = ""; rc = 1; out = "is not on the ESP"; }
+        { name = "no entry holds the staged system's generation: refused, the unit failed, no reboot";
+          setup = "rm entries/${entryName 90}"; push = ""; rc = 1; out = "no entry on the ESP holds"; }
+        { name = "two entries hold the staged system's generation: refused, the unit failed, no reboot";
+          setup = "cp entries/${entryName 90} entries/nixos-copy.conf"; push = ""; rc = 1; out = "more than one entry"; }
+        { name = "the entries unreadable: refused, the unit failed, no reboot";
+          setup = "rm -r entries"; push = ""; rc = 1; out = "the entries on the ESP could not be read"; }
+        { name = "26.05's entries, named by generation: found by what they hold as well";
+          setup = entries2605;
+          env = { STUB_REBOOT = "go"; STUB_WANT_DEFAULT = "nixos-generation-88.conf"; STUB_WANT_ONESHOT = "nixos-generation-90.conf"; };
+          push = ""; out = "REBOOTED"; }
         { name = "no entry boots the running kernel: refused, the unit failed, no reboot";
-          setup = "rm entries/nixos-generation-9.conf entries/nixos-generation-87.conf entries/nixos-generation-88.conf";
+          setup = "rm entries/${entryName 9} entries/${entryName 87} entries/${entryName 88}";
           push = ""; rc = 1; out = "nothing to fall back to"; }
         { name = "a self-update tick outlasting the bound: refused, the unit failed, no reboot";
           env.STUB_TICK = "forever"; push = ""; rc = 1; out = "a self-update tick has run"; }
@@ -417,9 +452,9 @@
         { name = "the kernel unchanged, an earlier try's default still set: cleared, then a plain reboot";
           setup = tryLanded; env.STUB_REBOOT = "plain"; push = ""; out = "cleared"; }
         { name = "the kernel unchanged, a default set by hand: refused, the unit failed, no reboot";
-          setup = level + "printf nixos-generation-70.conf > default"; push = ""; rc = 1; out = "which this script did not set"; }
+          setup = level + "printf %s ${entryName 70} > default"; push = ""; rc = 1; out = "which this script did not set"; }
         { name = "the kernel unchanged, a one shot pending: refused, the unit failed, no reboot";
-          setup = level + "printf nixos-generation-70.conf > oneshot"; push = ""; rc = 1; out = "a one-shot entry is set"; }
+          setup = level + "printf %s ${entryName 70} > oneshot"; push = ""; rc = 1; out = "a one-shot entry is set"; }
         { name = "the kernel unchanged, the loader unreadable: refused, the unit failed, no reboot";
           setup = level; env.STUB_BOOTCTL_STATUS = "fail"; push = ""; rc = 1; out = "could not be read"; }
       ];
@@ -513,8 +548,8 @@
         # 2026-11-10): HTTP/2 off, so each download from cache.nixos.org gets a connection of its
         # own. The gate image's nix.conf carries the same, from the same file.
         "${estate-lib}/nix-settings.nix"
-        # Strict reverse-path filtering, which NixOS 26.11 would make loose (estate-lib, manamesh
-        # ADR-0068's amendment #13 — Daniel: "keep strict"); on 26.05 it changes nothing.
+        # Strict reverse-path filtering, which NixOS 26.11 makes loose by default (estate-lib, manamesh
+        # ADR-0068's amendment #13 — Daniel: "keep strict").
         "${estate-lib}/reverse-path.nix"
         # Every NetBird client on the box logs warnings and errors only — the agent, at warn in
         # configuration.nix — and estate-lib refuses one at any other level (manamesh

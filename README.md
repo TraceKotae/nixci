@@ -27,13 +27,13 @@ pattern (own flake, disko, `nixos-anywhere`), stripped headless, with two deltas
 commit, since day-2 is unattended) and an **unattended self-update timer** instead
 of the login-consent engine.
 
-Flake host: `nixosConfigurations.nixci` — NixOS 26.05, `x86_64-linux`.
+Flake host: `nixosConfigurations.nixci` — NixOS 26.11, `x86_64-linux`.
 
 ## Files
 
 | File | Purpose |
 |------|---------|
-| `flake.nix` | Inputs (nixpkgs 26.05, disko, sops-nix, and `estate-lib` — the code the estate's repos share, its files only, from the read-only copy on msa2's GitLab: this repo's gate runs on msa2's lane, which reaches no forge; manamesh ADR-0096 and its amendment) + the `nixci` host; stamps `configurationRevision`. The gate builds the runner pin and runs its registration read (`checks.x86_64-linux.runner-registration-read`): the pinned binary's `list` under the box's own runner settings, read as NixOS's configure step reads it to know which entries are registered — a runner whose level silenced it would have the step register both entries again at every start, so one cannot merge (manamesh [[reduce-log-noise]]). It builds the health publisher's every verdict through estate-lib's harness (`checks.x86_64-linux.health-publisher`) and the restart check (`checks.x86_64-linux.restart-loop-check`). The gate builds the errexit lint over every unit script and this repo's `.sh` and `.nix` files (`checks.x86_64-linux.unit-scripts`) and holds the PATH check to be one of the system's own checks (`checks.x86_64-linux.unit-path-declared`): that check, estate-lib's `unit-path-module.nix`, runs in the system's build at this box's own switch, and a unit that calls a program its PATH does not reach fails it, named, before the box switches (manamesh ADR-0096's 2026-10-29 amendment). The system also imports estate-lib's `nix-settings.nix` (HTTP/2 off), `reverse-path.nix` (strict reverse-path filtering through NixOS 26.11) and `nix-cache.nix` («The estate's cache»). The system imports estate-lib's `netbird-level.nix`: a NetBird client on the box at any other level than warn fails its evaluation (manamesh [[reduce-log-noise]]). And it imports estate-lib's `quiet-timers.nix`: a unit that a timer starts every 15 minutes or more often — the health publisher, lan-facts and the Wi-Fi's way back to 5 GHz, on 2026-11-28 — runs without systemd's lines about each run that goes well, while what the unit prints, at notice, and every line about a run that fails stay; the self-update's calendar timer, and the kernel reboot it starts, keep their lines (manamesh [[reduce-log-noise]]). |
+| `flake.nix` | Inputs (nixpkgs 26.11, disko, sops-nix, and `estate-lib` — the code the estate's repos share, its files only, from the read-only copy on msa2's GitLab: this repo's gate runs on msa2's lane, which reaches no forge; manamesh ADR-0096 and its amendment) + the `nixci` host; stamps `configurationRevision`. The gate builds the runner pin and runs its registration read (`checks.x86_64-linux.runner-registration-read`): the pinned binary's `list` under the box's own runner settings, read as NixOS's configure step reads it to know which entries are registered — a runner whose level silenced it would have the step register both entries again at every start, so one cannot merge (manamesh [[reduce-log-noise]]). It builds the health publisher's every verdict through estate-lib's harness (`checks.x86_64-linux.health-publisher`) and the restart check (`checks.x86_64-linux.restart-loop-check`). The gate builds the errexit lint over every unit script and this repo's `.sh` and `.nix` files (`checks.x86_64-linux.unit-scripts`) and holds the PATH check to be one of the system's own checks (`checks.x86_64-linux.unit-path-declared`): that check, estate-lib's `unit-path-module.nix`, runs in the system's build at this box's own switch, and a unit that calls a program its PATH does not reach fails it, named, before the box switches (manamesh ADR-0096's 2026-10-29 amendment). The system also imports estate-lib's `nix-settings.nix` (HTTP/2 off), `reverse-path.nix` (strict reverse-path filtering through NixOS 26.11) and `nix-cache.nix` («The estate's cache»). The system imports estate-lib's `netbird-level.nix`: a NetBird client on the box at any other level than warn fails its evaluation (manamesh [[reduce-log-noise]]). And it imports estate-lib's `quiet-timers.nix`: a unit that a timer starts every 15 minutes or more often — the health publisher, lan-facts and the Wi-Fi's way back to 5 GHz, on 2026-11-28 — runs without systemd's lines about each run that goes well, while what the unit prints, at notice, and every line about a run that fails stay; the self-update's calendar timer, and the kernel reboot it starts, keep their lines (manamesh [[reduce-log-noise]]). |
 | `configuration.nix` | systemd-boot, NetworkManager (LAN primary, Wi-Fi failover — `modules/lan-wifi-failover.nix`), SSH over the mesh only — the LAN side, docker0 included, takes udp/51820 and nothing else (manamesh ADR-0068 #6), and nothing is forwarded that no rule allows: FORWARD's policy is DROP (#11) — root's console password as the physical way in, sops, NetBird agent (warnings and errors only), docker — its daemon, and the containerd it starts, warnings and errors only: at info they wrote six lines each time a job's container started (manamesh [[reduce-log-noise]]) — and a resolver of its own: the box looks names up through unbound on its loopback behind resolved (estate-lib's `own-resolver.nix`, manamesh ADR-0105), which NetBird's agent programs with the mesh's names, NetBird's own names alone falling back to Google and Quad9's 9.9.9.11; NetworkManager hands resolved nothing, so the Wi-Fi lease's Cloudflare and Quad9 answer nothing here. The gate jobs ask it too, each from a docker network of its own, where docker asks resolved from the host's side; docker carries no servers of its own, which estate-lib's module refuses (manamesh [[nixci-gate-jobs-own-resolver]]). No deploy health check runs here, so a lookup that answers nothing shows on the row `mesh_relays`, from the facts the box writes beside its firewall's (`modules/lan-facts.nix`). |
 | `hardware-configuration.nix` | Hand-authored from a live audit (Alder Lake-N AHCI, r8169 GbE, UEFI). |
 | `disko.nix` | Wipes the SATA SSD: 1 GiB ESP + ext4 root. Stateless box — nothing to back up. |
@@ -123,6 +123,11 @@ boots once, the runner finishes what it holds and takes nothing new, and the box
 arrives meanwhile waits in GitLab's queue, for about 40 s. Once a tick on the new kernel has fetched
 over the mesh with the runner running, the default is cleared.
 
+Each entry is found by what it holds, the `version Generation <N> …` line: 26.11 names the file by a
+hash of its text, `nixos-<sha256>.conf`, where 26.05 named it `nixos-generation-<N>.conf` (manamesh
+ADR-0097's amendment of 2026-12-06). A generation that no entry holds, or that two hold, gets no try
+and is no fallback.
+
 A panic or a failed initrd resets the box and lands back on the running kernel, with nobody there:
 59 s dark when it was fired on purpose on 2026-11-02, against 33 s for a clean reboot. Each kernel gets
 one try, so a fallback is not undone 15 minutes later. No reboot starts without the one try set and
@@ -137,11 +142,12 @@ Gatus's `reboot_nixci` follows the estate's reboot rows: pushed only while a deb
 | green | Nothing owed, or the debt is under 24 h: the reboot comes at the next idle tick | Nothing |
 | `<k>-unbooted-<n>h` | Installed that long, and a container was running or docker unread at every tick | See what is running |
 | `<k>-tried-running-<other>` | It was tried and the box is on `<other>`: it fell back, the reboot was refused, or someone chose `<other>` at the console | Break-glass, below; a newer kernel gets its own try |
-| `<k>-no-boot-entry` | The installed generation's entry is not on the ESP | No reboot starts. A new entry scheme (26.11's) means this unit retires, manamesh [[boot-counting]] |
+| `<k>-no-boot-entry` | No entry on the ESP holds the installed generation's line | No reboot starts: `bootctl list` says what the ESP holds |
+| `<k>-boot-entry-twice` | More than one entry holds the installed generation's line | No reboot starts until one is left: `bootctl list` |
 | `<k>-no-fallback-entry` | No entry on the ESP boots the running kernel: more than 10 landings since it did | No reboot starts. A hand reboot pays it, with no net |
 | `<k>-one-try-unset` | The loader's variables could not be set or did not read back | No reboot starts; the next tick tries again |
 | `kernel-default-stuck` | On the new kernel, but the default could not be cleared | `bootctl set-default ""` |
-| `<k>-tried-unread`, `kernel-facts-unread`, `kernel-default-unread` | A read it needed failed | The journal names it |
+| `<k>-tried-unread`, `<k>-boot-entries-unread`, `kernel-facts-unread`, `kernel-default-unread` | A read it needed failed | The journal names it |
 
 A box that never comes back is `hosts_nixci`'s missed heartbeat, which pages at about 22 minutes. This
 unit retires when manamesh [[boot-counting]] reaches this box: 26.11's systemd-boot counts boots itself.
@@ -196,8 +202,10 @@ has said red, and the way on is the break-glass below — or a newer press.
   kernel it ran before. A panic or a failed initrd gets there by itself. The default stays on the old
   kernel through later boots, and the box stays there, red on `reboot_nixci`, until a newer kernel
   lands.
-- **To boot a kernel that was tried, by hand:** `bootctl set-oneshot nixos-generation-<N>.conf`,
-  `systemctl reboot`. If it comes up healthy, the next tick clears the default and the row resolves.
+- **To boot a kernel that was tried, by hand:** find generation N's entry by what it holds,
+  `grep -l '^version Generation <N> ' /boot/loader/entries/nixos-*.conf` — one file, or set nothing —
+  then `bootctl set-oneshot <its name>`, `systemctl reboot`. If it comes up healthy, the next tick
+  clears the default and the row resolves.
 - **To drill the fallback:** manamesh's `docs/runbook-reboot-round.md`, *One try at a new kernel*.
 - **Gate wedged:** the gate's recovery is manamesh ADR-0070 §7 — over the mesh, or at
   this console.

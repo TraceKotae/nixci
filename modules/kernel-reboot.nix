@@ -22,19 +22,25 @@
 # generations to 2026-10-31 they moved 4 times, each time with the kernel, so this does not reboot
 # for a landing that leaves the kernel alone.
 #
-# THE ONE TRY. ADR-0021 makes boot counting the prerequisite of an unattended reboot, and 26.05 has
-# none, so this does by machinery what manamesh's docs/runbook-reboot-round.md does by hand: the
-# newest generation that boots the RUNNING kernel becomes the default, and the new one is booted
-# once. Its kernelParams turn a panic or a failed initrd into a reset (the shape of msa2's
+# THE ONE TRY. ADR-0021 makes boot counting the prerequisite of an unattended reboot, and this box
+# counts no boots, so this does by machinery what manamesh's docs/runbook-reboot-round.md does by
+# hand: the newest generation that boots the RUNNING kernel becomes the default, and the new one is
+# booted once. Its kernelParams turn a panic or a failed initrd into a reset (the shape of msa2's
 # kernel.nix and the Pis' tryboot.nix), so such a boot lands back on the running kernel. A hang or a
 # dead network does not reset: that is the power button, with no monitor or keyboard, and the next
 # boot takes the default. The fallback is normally the generation before the landing, which
 # estate-gc's keep-2 floor holds; past 10 landings its entry may be gone, and the run refuses by name.
 # The default is cleared only once a tick has fetched over the mesh on the new kernel with the runner
-# running. RETIRES at 26.11: boot.loader.systemd-boot.bootCounting does this, and renames the entries
-# this finds by name, so until then this refuses (`-no-boot-entry`) rather than rebooting without a
-# net (manamesh [[boot-counting]]). Fired on this box 2026-11-02: an entry with no `init=` panicked
-# 2.5 s into its boot and was back on the running kernel, 59 s dark (a clean reboot is 33 s).
+# running. RETIRES when boot counting reaches this box: 26.11's boot.loader.systemd-boot.bootCounting
+# does this by itself (manamesh [[boot-counting]], ADR-0097's amendment of 2026-12-06). Fired on this
+# box 2026-11-02: an entry with no `init=` panicked 2.5 s into its boot and was back on the running
+# kernel, 59 s dark (a clean reboot is 33 s).
+#
+# THE ENTRIES. Each is found by what it holds, never by a name made from its generation: 26.11 names
+# an entry nixos-<sha256 of its text>.conf where 26.05 named it nixos-generation-<N>.conf, and both
+# write `version Generation <N> …` into it (systemd-boot-builder.py) — the line manamesh's runbook
+# finds an entry by. Exactly one entry must hold a generation's line: none, or two, is no entry to
+# boot or to fall back to, and entries that cannot be read are said as unread, never as none.
 #
 # THE DRAIN. SIGQUIT makes the runner finish what it holds and take nothing new, and it is sent only
 # on this path, so a switch and the reaper's poweroff stop the runner as they always did. It closes
@@ -45,8 +51,7 @@
 # THE MARKER (`tried`, under /var/lib: it must survive the reboot it is about) is what keeps a kernel
 # from being retried for ever: after a fallback, the old generation's self-update re-switches to
 # main's tip within minutes, and booted differs from installed again. It also keeps a rescue at the
-# console from being undone 15 minutes later. To boot a tried kernel by hand: `bootctl set-oneshot
-# nixos-generation-<N>.conf`, `systemctl reboot` (README, Break-glass).
+# console from being undone 15 minutes later. To boot a tried kernel by hand: README, Break-glass.
 #
 # WHAT SAYS SO. Gatus's `reboot_nixci`, with the estate's reboot rows' rules (manamesh ADR-0021
 # Increment A): pushed only while a debt exists, green under 24 h, red with its age after that, one
@@ -129,6 +134,30 @@ let
     entry_var() {
       printf '%s\n' "$status" | sed -n "s/^ *$1 Entry: //p"
     }
+
+    # Generation $1's boot entry, by what it holds (the header, THE ENTRIES): sets `entry` to its name
+    # when exactly one entry holds `version Generation $1 `, to "" when none does, to `twice` when
+    # more do, and to `unread` when the entries could not be read.
+    find_entry() {
+      local found rc=0
+      found=$(grep -lr --include='nixos-*.conf' -- "^version Generation $1 " "${entries}") || rc=$?
+      case "$rc" in
+        0) ;;
+        1)
+          entry=""
+          return 0
+          ;;
+        *)
+          entry=unread
+          return 0
+          ;;
+      esac
+      case "$found" in
+        *$'\n'*) entry=twice ;;
+        *) entry=''${found##*/} ;;
+      esac
+      return 0
+    }
   '';
 
   facts = ''
@@ -170,20 +199,45 @@ let
     link=$(readlink "${profiles}/system") || link=""
     gen=''${link#system-}
     gen=''${gen%-link}
-    new=nixos-generation-$gen.conf
-    if [ ! -e "${entries}/$new" ]; then
-      echo "$me: refusing: the installed system's entry $new is not on the ESP"
-      say false "$want-no-boot-entry"
-      exit "$refuse_rc"
-    fi
+    find_entry "$gen"
+    new=$entry
+    case "$new" in
+      unread)
+        echo "$me: refusing: the entries on the ESP could not be read (${entries})"
+        say false "$want-boot-entries-unread"
+        exit "$refuse_rc"
+        ;;
+      "")
+        echo "$me: refusing: no entry on the ESP holds the installed generation $gen"
+        say false "$want-no-boot-entry"
+        exit "$refuse_rc"
+        ;;
+      twice)
+        echo "$me: refusing: more than one entry on the ESP holds the installed generation $gen"
+        say false "$want-boot-entry-twice"
+        exit "$refuse_rc"
+        ;;
+    esac
     fallback=""
+    fallback_gen=""
     gens=$(ls "${profiles}" | sed -n 's/^system-\([0-9]*\)-link$/\1/p' | sort -nr) || gens=""
     for g in $gens; do
       t=$(triad "${profiles}/system-$g-link") || continue
-      if [ "$t" = "$booted" ] && [ -e "${entries}/nixos-generation-$g.conf" ]; then
-        fallback=nixos-generation-$g.conf
-        break
-      fi
+      [ "$t" = "$booted" ] || continue
+      find_entry "$g"
+      case "$entry" in
+        unread)
+          echo "$me: refusing: the entries on the ESP could not be read (${entries})"
+          say false "$want-boot-entries-unread"
+          exit "$refuse_rc"
+          ;;
+        "" | twice) ;; # no single entry boots it: an older generation may have one
+        *)
+          fallback=$entry
+          fallback_gen=$g
+          break
+          ;;
+      esac
     done
     if [ -z "$fallback" ]; then
       echo "$me: refusing: no generation on the ESP boots the running $running, so a bad $want would have nothing to fall back to"
@@ -214,7 +268,7 @@ let
     # Before the verb, so a reboot that lands anywhere else is never tried again.
     printf '%s\n' "$target" >> "${tried}"
     sync -f "${tried}"
-    how="$want ($new), one try; the default stays on $fallback, which boots $running"
+    how="$want (generation $gen, $new), one try; the default stays on generation $fallback_gen ($fallback), which boots $running"
   '';
 
   # --- the drain, bounded, then the verb ----------------------------------------------------------
