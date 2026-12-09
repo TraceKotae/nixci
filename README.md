@@ -1,5 +1,29 @@
 # nixci
 
+> **About this copy.** This is a curated, read-only copy of the private repository that configures
+> nixci, the box that checks every change to my self-hosted estate before it lands: its real
+> configuration and its history, cut from `main` on 2026-12-06. Every commit but the one on top, this
+> preface, is one of the private repo's, rewritten: its date, author and message are its own, save
+> what was taken out of every commit or replaced in it. Taken out: the encrypted secrets under
+> `secrets/`, so the commits that changed only those are gone, and the session link that closed some
+> messages. Replaced: my name and email address in the author and committer lines, by my first name
+> and GitHub's no-reply address; the home network's Wi-Fi names and the name of a family member's
+> laptop, by stand-ins; and in messages, the ids of this repo's own commits, by the copy's. Other
+> commit ids, in the files and in messages, name commits of other repositories or of the private one,
+> and do not resolve here; nor do merge request and pull request numbers (`!NN`, `#NN`), though an
+> `#NN` after an ADR or a task names one of its decisions or sessions. Where a co-author line names
+> Claude, that is the AI assistant I build the estate with (Claude Code). It will not build as-is. It
+> is here to be read.
+>
+> The estate it serves is public as [TraceKotae/manamesh](https://github.com/TraceKotae/manamesh): an
+> ADR named below is one of its decision records, and a task, most often written `[[name]]`, is one on
+> its board, which that copy leaves out but for two goals. The private repository lives on the
+> estate's own GitLab, which only the mesh reaches, and so does estate-lib, the code the estate's
+> repositories share, which no public copy holds. Some lines below have aged, among them two a reader
+> would follow: the GitHub copy the origin note calls frozen was deleted on 2026-08-31, and the
+> nixsurfer link leads to a private repository, whose public copy is
+> [TraceKotae/nixsurfer-public](https://github.com/TraceKotae/nixsurfer-public).
+
 NixOS configuration for **nixci** — the manamesh estate's dedicated CI box
 (manamesh **ADR-0057**, extended by **ADR-0070**): a Beelink Mini S (Intel N100, 4c,
 16 GB RAM, 512 GB SATA SSD, GbE) that runs the estate's **architecture gate runners**
